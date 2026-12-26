@@ -12,8 +12,6 @@ import (
 	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/appver"
 	"github.com/junfuchang/superflare/internal/auth"
-	"github.com/junfuchang/superflare/internal/footer"
-	"github.com/junfuchang/superflare/internal/pool"
 	settingsroot "github.com/junfuchang/superflare/internal/settings"
 	"github.com/junfuchang/superflare/internal/statuspage"
 )
@@ -98,82 +96,40 @@ type resolvedLoginConfig struct {
 }
 
 func renderOthers(c *echo.Context, loginConfigError string) error {
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareSettingsOptionsForRender(options)
-	locale := options.Locale
-	disableLoginMode := auth.IsLoginDisabled(c)
-	isLogined := false
-	userName := ""
-	loginDate := ""
-	loginDisplay, err := auth.ResolveLoginDisplayStateForStrictView(c)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	isLogined = loginDisplay.ShowLoginInfo
-	userName = loginDisplay.UserName
-	loginDate = loginDisplay.LoginDate
-	canManageSettings := disableLoginMode || isLogined
-	canConfigureLogin := isLogined && !disableLoginMode
-	renderWarnings = auth.AppendSessionWarnings(c, locale, renderWarnings)
-	pageStyle, styleWarning, err := statuspage.RequireConfiguredBodyStyleForRender(locale, "settings")
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["DebugMode"] = settingsroot.CurrentRuntime().DebugMode
-	m["DisableLoginMode"] = disableLoginMode
-	m["UserIsLogin"] = canManageSettings
-	m["ShowLoginInfo"] = isLogined
-	m["UserName"] = userName
-	m["LoginDate"] = loginDate
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["PageAppearance"] = pageStyle
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["LoginURI"] = define.MiscPages.Login.Path
-	m["LogoutURI"] = define.MiscPages.Logout.Path
-	m["PageName"] = "Others"
-	m["SettingPages"] = define.SettingPages
-	m["ShowSettingsSidebar"] = canManageSettings
-	m["ShowPortsSettings"] = !disableLoginMode
-	m["CanConfigureLogin"] = canConfigureLogin
-	if canManageSettings {
-		m["OthersPageMode"] = "settings"
-	} else {
-		m["OthersPageMode"] = "login"
-	}
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	m["OptionLoginUser"] = ""
-	m["DefaultLoginCredentialsActive"] = false
-	m["LoginConfigError"] = loginConfigError
-	m["LoginConfigErrorDetail"] = ""
-	if canConfigureLogin {
-		currentLoginConfig, err := resolveCurrentLoginConfig(c, locale, options)
-		if err != nil {
-			return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
+	return settingsroot.Render(c, http.StatusOK, "Others", func(page settingsroot.Page) error {
+		m, options := page.Data, page.Options
+		canManageSettings := page.LoginDisabled || page.LoggedIn
+		canConfigureLogin := page.LoggedIn && !page.LoginDisabled
+		m["UserIsLogin"] = canManageSettings
+		m["ShowSettingsSidebar"] = canManageSettings
+		m["LoginURI"] = define.MiscPages.Login.Path
+		m["LogoutURI"] = define.MiscPages.Logout.Path
+		m["CanConfigureLogin"] = canConfigureLogin
+		if canManageSettings {
+			m["OthersPageMode"] = "settings"
+		} else {
+			m["OthersPageMode"] = "login"
 		}
-		if loginConfigError == "" && currentLoginConfig.WarningKey != "" {
-			loginConfigError = currentLoginConfig.WarningKey
-		}
-		m["OptionLoginUser"] = currentLoginConfig.User
-		m["DefaultLoginCredentialsActive"] = loginCredentialsAreDefault(currentLoginConfig.User, currentLoginConfig.Pass)
+		m["OptionLoginUser"] = ""
+		m["DefaultLoginCredentialsActive"] = false
 		m["LoginConfigError"] = loginConfigError
-		m["LoginConfigErrorDetail"] = currentLoginConfig.WarningDetail
-	}
-	m["Version"] = appver.DisplayVersion()
-	footer.BindTemplateData(m, options.Footer)
-	m["RenderWarnings"] = renderWarnings
-	return settingsroot.Render(c, http.StatusOK, m)
+		m["LoginConfigErrorDetail"] = ""
+		if canConfigureLogin {
+			currentLoginConfig, err := resolveCurrentLoginConfig(c, options.Locale, options)
+			if err != nil {
+				return err
+			}
+			if loginConfigError == "" && currentLoginConfig.WarningKey != "" {
+				loginConfigError = currentLoginConfig.WarningKey
+			}
+			m["OptionLoginUser"] = currentLoginConfig.User
+			m["DefaultLoginCredentialsActive"] = loginCredentialsAreDefault(currentLoginConfig.User, currentLoginConfig.Pass)
+			m["LoginConfigError"] = loginConfigError
+			m["LoginConfigErrorDetail"] = currentLoginConfig.WarningDetail
+		}
+		m["Version"] = appver.DisplayVersion()
+		return nil
+	})
 }
 
 func loginCredentialsAreDefault(user string, pass string) bool {

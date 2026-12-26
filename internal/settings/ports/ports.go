@@ -15,9 +15,7 @@ import (
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/auth"
-	"github.com/junfuchang/superflare/internal/footer"
 	"github.com/junfuchang/superflare/internal/i18n"
-	"github.com/junfuchang/superflare/internal/pool"
 	portscollector "github.com/junfuchang/superflare/internal/ports"
 	settingsroot "github.com/junfuchang/superflare/internal/settings"
 	"github.com/junfuchang/superflare/internal/statuspage"
@@ -234,61 +232,18 @@ func pagePorts(c *echo.Context) error {
 	if err := rejectWhenLoginDisabled(c); err != nil {
 		return err
 	}
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareSettingsOptionsForRender(options)
-	if _, err := data.LoadPortBindings(); err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(options.Locale, http.StatusInternalServerError, err.Error()))
-	}
-	locale := options.Locale
-	showLoginInfo := false
-	userName := ""
-	loginDate := ""
-	loginDisplay, err := auth.ResolveLoginDisplayStateForStrictView(c)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	showLoginInfo = loginDisplay.ShowLoginInfo
-	userName = loginDisplay.UserName
-	loginDate = loginDisplay.LoginDate
-	renderWarnings = auth.AppendSessionWarnings(c, locale, renderWarnings)
-	pageStyle, styleWarning, err := statuspage.RequireConfiguredBodyStyleForRender(locale, "settings")
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["DebugMode"] = settingsroot.CurrentRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["PageName"] = "Ports"
-	m["PageAppearance"] = pageStyle
-	m["SettingPages"] = define.SettingPages
-	m["ShowSettingsSidebar"] = true
-	m["ShowPortsSettings"] = true
-	m["DisableLoginMode"] = false
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["ShowLoginInfo"] = showLoginInfo
-	m["UserIsLogin"] = showLoginInfo
-	m["UserName"] = userName
-	m["LoginDate"] = loginDate
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	footer.BindTemplateData(m, options.Footer)
-	m["DebugAssetVersion"] = getDebugAssetVersion()
-	m["RenderWarnings"] = renderWarnings
-	m["PortsData"] = template.HTML("[]")
-	m["PortsDataURI"] = portsDataPath()
-	m["PortCollectionEnabled"] = !options.DisablePortCollection
-	m["PortCollectionURI"] = portCollectionPath()
-	return settingsroot.Render(c, http.StatusOK, m)
+	return settingsroot.Render(c, http.StatusOK, "Ports", func(page settingsroot.Page) error {
+		m, options := page.Data, page.Options
+		if _, err := data.LoadPortBindings(); err != nil {
+			return err
+		}
+		m["DebugAssetVersion"] = getDebugAssetVersion()
+		m["PortsData"] = template.HTML("[]")
+		m["PortsDataURI"] = portsDataPath()
+		m["PortCollectionEnabled"] = !options.DisablePortCollection
+		m["PortCollectionURI"] = portCollectionPath()
+		return nil
+	})
 }
 
 func portCollectionPath() string {
@@ -300,7 +255,7 @@ func portsDataPath() string {
 }
 
 func getDebugAssetVersion() string {
-	if settingsroot.CurrentRuntime().DebugMode {
+	if define.CurrentAppRuntimeFlags().DebugMode {
 		return "?v=dev"
 	}
 	return ""

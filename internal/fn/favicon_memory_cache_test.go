@@ -154,7 +154,7 @@ func TestResolveSiteFaviconSourceMatchesLegacyParsing(t *testing.T) {
 		{"", ""},
 	}
 	for _, tc := range cases {
-		gotURL, _ := resolveSiteFaviconSource(tc.link)
+		gotURL := resolveSiteFaviconSource(tc.link).iconURL
 		if gotURL != tc.wantURL {
 			t.Fatalf("resolveSiteFaviconSource(%q) = %q, want %q", tc.link, gotURL, tc.wantURL)
 		}

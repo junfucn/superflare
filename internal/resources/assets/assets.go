@@ -17,7 +17,6 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/junfuchang/superflare/config/define"
-	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/background"
 	"github.com/junfuchang/superflare/internal/fn"
 	"github.com/junfuchang/superflare/internal/resources/mdi"
@@ -35,63 +34,8 @@ const (
 	siteIconContentSecurityPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
 )
 
-type assetsRuntimeSnapshot struct {
-	DebugMode bool
-}
-
-type assetsRuntimeHolder struct {
-	mu  sync.RWMutex
-	set bool
-	cfg assetsRuntimeSnapshot
-}
-
-func (h *assetsRuntimeHolder) Load() assetsRuntimeSnapshot {
-	if h == nil {
-		return assetsRuntimeSnapshot{}
-	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if !h.set {
-		return assetsRuntimeSnapshot{}
-	}
-	return h.cfg
-}
-
-func (h *assetsRuntimeHolder) Store(cfg assetsRuntimeSnapshot) {
-	if h == nil {
-		return
-	}
-	h.mu.Lock()
-	h.set = true
-	h.cfg = cfg
-	h.mu.Unlock()
-}
-
-var assetsRuntimeFlags = &assetsRuntimeHolder{}
-
-func assetsRuntimeSnapshotFromFlags(flags model.Flags) assetsRuntimeSnapshot {
-	return assetsRuntimeSnapshot{DebugMode: flags.DebugMode}
-}
-
-func currentAssetsRuntime() assetsRuntimeSnapshot {
-	assetsRuntimeFlags.mu.RLock()
-	hasValue := assetsRuntimeFlags.set
-	cfg := assetsRuntimeFlags.cfg
-	assetsRuntimeFlags.mu.RUnlock()
-	if hasValue {
-		return cfg
-	}
-	cfg = assetsRuntimeSnapshotFromFlags(define.CurrentAppRuntimeFlags())
-	assetsRuntimeFlags.Store(cfg)
-	return cfg
-}
-
-func SetRuntimeFlags(flags model.Flags) {
-	assetsRuntimeFlags.Store(assetsRuntimeSnapshotFromFlags(flags))
-}
-
 func RegisterRouting(e *echo.Echo) {
-	runtime := currentAssetsRuntime()
+	runtime := define.CurrentAppRuntimeFlags()
 	e.Use(optimizeResourceCacheTime())
 
 	e.GET(faviconRoutePath, serveEmbeddedWebsiteIcon("favicon.ico", "image/x-icon"))
@@ -165,13 +109,13 @@ func computeEmbeddedAssetVersion(assetPath string) string {
 }
 
 func serveEmbeddedWebsiteIcon(assetPath string, contentType string) echo.HandlerFunc {
-	runtime := currentAssetsRuntime()
+	debug := define.CurrentAppRuntimeFlags().DebugMode
 	return func(c *echo.Context) error {
 		data, err := fs.ReadFile(Favicon, assetPath)
 		if err != nil {
 			return err
 		}
-		if runtime.DebugMode {
+		if debug {
 			c.Response().Header().Set("Cache-Control", "no-store")
 		} else {
 			c.Response().Header().Set("Cache-Control", "public, max-age=604800, immutable")
@@ -195,7 +139,7 @@ func serveUploadedBackgroundVariant(c *echo.Context, variant string) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusNotFound, "not found")
 	}
-	if currentAssetsRuntime().DebugMode {
+	if define.CurrentAppRuntimeFlags().DebugMode {
 		c.Response().Header().Set("Cache-Control", "no-store")
 	} else {
 		c.Response().Header().Set("Cache-Control", "public, no-cache")
@@ -253,7 +197,7 @@ func serveSiteFavicon(c *echo.Context) error {
 	data, contentType, err := fn.FetchPublicSiteFaviconContext(c.Request().Context(), iconURL)
 	if err == nil {
 		etag := ""
-		if currentAssetsRuntime().DebugMode {
+		if define.CurrentAppRuntimeFlags().DebugMode {
 			c.Response().Header().Set("Cache-Control", "no-store")
 			c.Response().Header().Del("ETag")
 		} else {
@@ -320,7 +264,7 @@ func serveRemoteBackground(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadGateway, "background fetch failed")
 	}
 
-	if currentAssetsRuntime().DebugMode {
+	if define.CurrentAppRuntimeFlags().DebugMode {
 		c.Response().Header().Set("Cache-Control", "no-store")
 	} else {
 		c.Response().Header().Set("Cache-Control", "public, max-age=604800")
@@ -334,18 +278,15 @@ func optimizeResourceCacheTime() echo.MiddlewareFunc {
 	data := []byte(time.Now().String())
 	/* #nosec */
 	etag := fmt.Sprintf("W/%x", md5.Sum(data))
-	runtime := currentAssetsRuntime()
+	debug := define.CurrentAppRuntimeFlags().DebugMode
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			uri := c.Request().RequestURI
-			if strings.HasPrefix(uri, background.RemoteAssetPath) {
-				return next(c)
-			}
-			if strings.HasPrefix(uri, "/assets/site-icons") {
+			if strings.HasPrefix(uri, background.RemoteAssetPath) || strings.HasPrefix(uri, "/assets/site-icons") {
 				return next(c)
 			}
 			if strings.HasPrefix(uri, "/assets/") {
-				if runtime.DebugMode {
+				if debug {
 					c.Response().Header().Set("Cache-Control", "no-store")
 				} else {
 					c.Response().Header().Set("Cache-Control", "public, max-age=31536000")

@@ -18,7 +18,7 @@ import (
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/model"
 	portscollector "github.com/junfuchang/superflare/internal/ports"
-	settingsroot "github.com/junfuchang/superflare/internal/settings"
+	"github.com/junfuchang/superflare/internal/testutil"
 	"github.com/labstack/echo/v5"
 )
 
@@ -789,14 +789,7 @@ func TestPagePortsKeepsStoredRuntimeDebugModeAfterAppFlagsChange(t *testing.T) {
 		t.Fatalf("EnsureRuntimeDataFiles: %v", err)
 	}
 
-	origFlags := define.AppFlags
-	defer func() {
-		define.AppFlags = origFlags
-		settingsroot.SetRuntimeFlags(origFlags)
-	}()
-
-	define.AppFlags = model.Flags{DebugMode: true}
-	settingsroot.SetRuntimeFlags(define.AppFlags)
+	testutil.UseRuntimeFlags(t, model.Flags{DebugMode: true})
 	define.AppFlags = model.Flags{DebugMode: false}
 
 	req := httptest.NewRequest(http.MethodGet, "/settings/ports", nil)

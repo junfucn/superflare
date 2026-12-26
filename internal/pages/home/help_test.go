@@ -6,15 +6,11 @@ import (
 
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/model"
+	"github.com/junfuchang/superflare/internal/testutil"
 )
 
 func TestGenerateHelpTemplate_RemovesSettingsAndFeedbackEntries(t *testing.T) {
-	orig := saveAppFlags()
-	origRuntime, origRuntimeSet := saveHelpRuntimeFlags()
-	defer restoreAppFlags(orig)
-	defer restoreHelpRuntimeFlags(origRuntime, origRuntimeSet)
-	define.AppFlags = model.Flags{EnableGuide: true, EnableEditor: true}
-	helpRuntimeFlags.Store(helpRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{EnableGuide: true, EnableEditor: true})
 
 	html := string(GenerateHelpTemplate("zh"))
 	blocked := []string{
@@ -37,9 +33,7 @@ func TestGenerateHelpTemplate_RemovesSettingsAndFeedbackEntries(t *testing.T) {
 }
 
 func TestGenerateHelpTemplate_DefaultsToChinese(t *testing.T) {
-	origRuntime, origRuntimeSet := saveHelpRuntimeFlags()
-	defer restoreHelpRuntimeFlags(origRuntime, origRuntimeSet)
-	restoreHelpRuntimeFlags(helpRuntimeSnapshot{}, false)
+	testutil.UseRuntimeFlags(t, model.Flags{})
 	html := string(GenerateHelpTemplate(""))
 	expected := []string{`title="首页"`, `title="帮助"`, `title="应用设置"`, `title="图标库"`}
 	for _, token := range expected {
@@ -50,9 +44,7 @@ func TestGenerateHelpTemplate_DefaultsToChinese(t *testing.T) {
 }
 
 func TestGenerateHelpTemplate_AlignsIconText(t *testing.T) {
-	origRuntime, origRuntimeSet := saveHelpRuntimeFlags()
-	defer restoreHelpRuntimeFlags(origRuntime, origRuntimeSet)
-	restoreHelpRuntimeFlags(helpRuntimeSnapshot{}, false)
+	testutil.UseRuntimeFlags(t, model.Flags{})
 
 	html := string(GenerateHelpTemplate("zh"))
 	if !strings.Contains(html, `class="app-text has-icon"`) {
@@ -64,12 +56,7 @@ func TestGenerateHelpTemplate_AlignsIconText(t *testing.T) {
 }
 
 func TestGenerateHelpTemplate_UsesReadableChineseLabels(t *testing.T) {
-	orig := saveAppFlags()
-	origRuntime, origRuntimeSet := saveHelpRuntimeFlags()
-	defer restoreAppFlags(orig)
-	defer restoreHelpRuntimeFlags(origRuntime, origRuntimeSet)
-	define.AppFlags = model.Flags{EnableGuide: true, EnableEditor: true}
-	helpRuntimeFlags.Store(helpRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{EnableGuide: true, EnableEditor: true})
 
 	html := string(GenerateHelpTemplate("zh"))
 	for _, token := range []string{`title="使用向导"`, `title="在线编辑"`, `title="图标库"`} {
@@ -85,9 +72,7 @@ func TestGenerateHelpTemplate_UsesReadableChineseLabels(t *testing.T) {
 }
 
 func TestGenerateHelpTemplate_UsesEnglishWhenLocaleIsEnglish(t *testing.T) {
-	origRuntime, origRuntimeSet := saveHelpRuntimeFlags()
-	defer restoreHelpRuntimeFlags(origRuntime, origRuntimeSet)
-	restoreHelpRuntimeFlags(helpRuntimeSnapshot{}, false)
+	testutil.UseRuntimeFlags(t, model.Flags{})
 	html := string(GenerateHelpTemplate("en-US"))
 	expected := []string{`title="Home"`, `title="Help"`, `title="Settings"`, `title="Icons"`}
 	for _, token := range expected {
@@ -99,11 +84,9 @@ func TestGenerateHelpTemplate_UsesEnglishWhenLocaleIsEnglish(t *testing.T) {
 
 func TestGenerateHelpTemplateFallsBackWhenIconLookupFails(t *testing.T) {
 	orig := getHelpIconByName
-	origRuntime, origRuntimeSet := saveHelpRuntimeFlags()
 	getHelpIconByName = func(string) string { return "" }
 	defer func() { getHelpIconByName = orig }()
-	defer restoreHelpRuntimeFlags(origRuntime, origRuntimeSet)
-	restoreHelpRuntimeFlags(helpRuntimeSnapshot{}, false)
+	testutil.UseRuntimeFlags(t, model.Flags{})
 
 	html := string(GenerateHelpTemplate("zh"))
 	if !strings.Contains(html, "<svg") {
@@ -112,13 +95,7 @@ func TestGenerateHelpTemplateFallsBackWhenIconLookupFails(t *testing.T) {
 }
 
 func TestGenerateHelpTemplateKeepsRuntimeFeatureFlagsAfterAppFlagsChange(t *testing.T) {
-	orig := saveAppFlags()
-	origRuntime, origRuntimeSet := saveHelpRuntimeFlags()
-	defer restoreAppFlags(orig)
-	defer restoreHelpRuntimeFlags(origRuntime, origRuntimeSet)
-
-	define.AppFlags = model.Flags{EnableGuide: true, EnableEditor: true}
-	helpRuntimeFlags.Store(helpRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{EnableGuide: true, EnableEditor: true})
 
 	define.AppFlags = model.Flags{EnableGuide: false, EnableEditor: false}
 
@@ -128,17 +105,4 @@ func TestGenerateHelpTemplateKeepsRuntimeFeatureFlagsAfterAppFlagsChange(t *test
 			t.Fatalf("expected help template to preserve runtime feature %q in %s", token, html)
 		}
 	}
-}
-
-func saveHelpRuntimeFlags() (helpRuntimeSnapshot, bool) {
-	helpRuntimeFlags.mu.RLock()
-	defer helpRuntimeFlags.mu.RUnlock()
-	return helpRuntimeFlags.cfg, helpRuntimeFlags.set
-}
-
-func restoreHelpRuntimeFlags(cfg helpRuntimeSnapshot, set bool) {
-	helpRuntimeFlags.mu.Lock()
-	helpRuntimeFlags.cfg = cfg
-	helpRuntimeFlags.set = set
-	helpRuntimeFlags.mu.Unlock()
 }

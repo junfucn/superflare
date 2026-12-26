@@ -23,29 +23,12 @@ import (
 	"github.com/junfuchang/superflare/internal/background"
 	"github.com/junfuchang/superflare/internal/fn"
 	"github.com/junfuchang/superflare/internal/i18n"
+	"github.com/junfuchang/superflare/internal/seo"
+	"github.com/junfuchang/superflare/internal/testutil"
 	echosession "github.com/labstack/echo-contrib/v5/session"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 )
-
-func saveAppFlags() model.Flags { return define.AppFlags }
-
-func restoreAppFlags(f model.Flags) {
-	define.AppFlags = f
-}
-
-func saveHomeRuntimeFlags() (homeRuntimeSnapshot, bool) {
-	homeRuntimeFlags.mu.RLock()
-	defer homeRuntimeFlags.mu.RUnlock()
-	return homeRuntimeFlags.cfg, homeRuntimeFlags.set
-}
-
-func restoreHomeRuntimeFlags(cfg homeRuntimeSnapshot, set bool) {
-	homeRuntimeFlags.mu.Lock()
-	homeRuntimeFlags.cfg = cfg
-	homeRuntimeFlags.set = set
-	homeRuntimeFlags.mu.Unlock()
-}
 
 func writeEmptyBookmarkFixtures(t *testing.T, dir string) {
 	t.Helper()
@@ -194,7 +177,7 @@ func TestFavoritesProjectionFiltersPrivateSortsAndKeepsRegularBookmarks(t *testi
 	usePrivateProjectionFixtures(t)
 	options := model.Application{ShowBookmarks: true, ShowFavorites: true, IconMode: define.IconModeHidden}
 
-	anonymous, err := generateBookmarkModulesWithLocalAndURLErr("", &options, false, nil, false)
+	anonymous, err := generateBookmarkModules("", &options, nil, false)
 	if err != nil {
 		t.Fatalf("generate anonymous bookmark modules: %v", err)
 	}
@@ -205,7 +188,7 @@ func TestFavoritesProjectionFiltersPrivateSortsAndKeepsRegularBookmarks(t *testi
 		t.Fatal("private descriptions must not affect anonymous projection state")
 	}
 
-	trusted, err := generateBookmarkModulesWithLocalAndURLErr("", &options, false, nil, true)
+	trusted, err := generateBookmarkModules("", &options, nil, true)
 	if err != nil {
 		t.Fatalf("generate trusted bookmark modules: %v", err)
 	}
@@ -228,7 +211,7 @@ func TestFavoritesProjectionFiltersPrivateSortsAndKeepsRegularBookmarks(t *testi
 
 func TestFavoritesProjectionIgnoresApplicationFavoriteFlag(t *testing.T) {
 	usePrivateProjectionFixtures(t)
-	modules, err := generateBookmarkModulesWithLocalAndURLErr("", &model.Application{IconMode: define.IconModeHidden}, false, nil, true)
+	modules, err := generateBookmarkModules("", &model.Application{IconMode: define.IconModeHidden, ShowFavorites: true}, nil, true)
 	if err != nil {
 		t.Fatalf("generate bookmark modules: %v", err)
 	}
@@ -275,10 +258,10 @@ func TestFavoritesProjectionReturnsEmptyWithoutVisibleMatches(t *testing.T) {
 			}
 			t.Cleanup(func() { loadNormalBookmarks = originalLoader })
 
-			modules, err := generateBookmarkModulesWithLocalAndURLErr(tt.filter, &model.Application{
+			modules, err := generateBookmarkModules(tt.filter, &model.Application{
 				ShowFavorites: true,
 				IconMode:      define.IconModeHidden,
-			}, false, nil, tt.canViewPrivate)
+			}, nil, tt.canViewPrivate)
 			if err != nil {
 				t.Fatalf("generate bookmark modules: %v", err)
 			}
@@ -425,7 +408,7 @@ func TestFavoritesDescriptionStateUsesOnlyDisplayedModules(t *testing.T) {
 			loadNormalBookmarks = func() (model.Bookmarks, error) { return model.Bookmarks{Items: tt.items}, nil }
 			t.Cleanup(func() { loadNormalBookmarks = originalLoader })
 
-			modules, err := generateBookmarkModulesWithLocalAndURLErr("", &tt.options, false, nil, true)
+			modules, err := generateBookmarkModules("", &tt.options, nil, true)
 			if err != nil {
 				t.Fatalf("generate bookmark modules: %v", err)
 			}
@@ -465,9 +448,10 @@ func (r descriptionStateRenderer) Render(_ *echo.Context, _ io.Writer, _ string,
 	if !ok {
 		r.t.Fatalf("unexpected template data type %T", data)
 	}
-	got, _ := m["HasBookmarkDescriptions"].(bool)
+	script, _ := m["InlineBookmarkTooltipScript"].(template.JS)
+	got := script != ""
 	if got != r.want {
-		r.t.Fatalf("HasBookmarkDescriptions = %v, want %v", got, r.want)
+		r.t.Fatalf("bookmark tooltip enabled = %v, want %v", got, r.want)
 	}
 	return nil
 }
@@ -827,9 +811,9 @@ func TestFavoritesModuleHandlerBindsTrimmedCustomAndLocalizedTitles(t *testing.T
 
 func TestPrivateSearchFiltersBeforeRendering(t *testing.T) {
 	usePrivateProjectionFixtures(t)
-	options := model.Application{IconMode: define.IconModeHidden}
+	options := model.Application{ShowBookmarks: true, ShowFavorites: true, IconMode: define.IconModeHidden}
 
-	anonymousBookmarks, err := generateBookmarkModulesWithLocalAndURLErr("alpha", &options, false, nil, false)
+	anonymousBookmarks, err := generateBookmarkModules("alpha", &options, nil, false)
 	if err != nil {
 		t.Fatalf("generate anonymous filtered bookmarks: %v", err)
 	}
@@ -837,27 +821,27 @@ func TestPrivateSearchFiltersBeforeRendering(t *testing.T) {
 		t.Fatalf("search must not reveal a private bookmark: bookmarks=%s favorites=%s", anonymousBookmarks.Bookmarks, anonymousBookmarks.Favorites)
 	}
 
-	anonymousApps, err := generateApplicationsTemplateWithLocalAndURLErr("Private App", &options, false, nil, false)
+	anonymousApps, err := generateApplications("Private App", &options, nil, false)
 	if err != nil {
 		t.Fatalf("generate anonymous filtered applications: %v", err)
 	}
-	if strings.Contains(string(anonymousApps), "Private App") {
-		t.Fatalf("search must not reveal a private application: %s", anonymousApps)
+	if strings.Contains(string(anonymousApps.HTML), "Private App") {
+		t.Fatalf("search must not reveal a private application: %s", anonymousApps.HTML)
 	}
 
-	trustedBookmarks, err := generateBookmarkModulesWithLocalAndURLErr("alpha", &options, false, nil, true)
+	trustedBookmarks, err := generateBookmarkModules("alpha", &options, nil, true)
 	if err != nil {
 		t.Fatalf("generate trusted filtered bookmarks: %v", err)
 	}
-	trustedApps, err := generateApplicationsTemplateWithLocalAndURLErr("Private App", &options, false, nil, true)
+	trustedApps, err := generateApplications("Private App", &options, nil, true)
 	if err != nil {
 		t.Fatalf("generate trusted filtered applications: %v", err)
 	}
 	if !strings.Contains(string(trustedBookmarks.Bookmarks), "alpha") || !strings.Contains(string(trustedBookmarks.Favorites), "alpha") {
 		t.Fatalf("trusted search should include private bookmark: bookmarks=%s favorites=%s", trustedBookmarks.Bookmarks, trustedBookmarks.Favorites)
 	}
-	if !strings.Contains(string(trustedApps), "Private App") {
-		t.Fatalf("trusted search should include private application: %s", trustedApps)
+	if !strings.Contains(string(trustedApps.HTML), "Private App") {
+		t.Fatalf("trusted search should include private application: %s", trustedApps.HTML)
 	}
 }
 
@@ -1247,8 +1231,8 @@ func TestApplicationSubdirectoryHandlerBindings(t *testing.T) {
 		path    string
 		handler echo.HandlerFunc
 	}{
-		{name: "home", path: "/", handler: func(c *echo.Context) error { return render(c, "") }},
-		{name: "search", path: "/search", handler: func(c *echo.Context) error { return render(c, "Operations") }},
+		{name: "home", path: "/", handler: pageHome},
+		{name: "search", path: "/search", handler: func(c *echo.Context) error { return renderPage(c, seo.PageHome, "Operations") }},
 		{name: "applications", path: define.RegularPages.Applications.Path, handler: pageApplication},
 	}
 	scenarios := []struct {
@@ -1429,7 +1413,7 @@ func TestHiddenHandlersSkipDisabledSources(t *testing.T) {
 func TestBookmarkModulesGenerateOnlyEnabledSections(t *testing.T) {
 	usePrivateProjectionFixtures(t)
 	options := model.Application{ShowFavorites: true, IconMode: define.IconModeHidden}
-	modules, err := generateBookmarkModules("", &options, false, nil, false, false, true)
+	modules, err := generateBookmarkModules("", &options, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1439,49 +1423,33 @@ func TestBookmarkModulesGenerateOnlyEnabledSections(t *testing.T) {
 }
 
 func TestSetCSPHeader_WhenDisableCSPFalse_SetsHeader(t *testing.T) {
-	orig := saveAppFlags()
-	origRuntime, origRuntimeSet := saveHomeRuntimeFlags()
-	defer restoreAppFlags(orig)
-	defer restoreHomeRuntimeFlags(origRuntime, origRuntimeSet)
-	define.AppFlags.DisableCSP = false
-	homeRuntimeFlags.Store(homeRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{DisableCSP: false})
 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	setCSPHeader(c, "nonce-value")
+	setCSPHeader(c, "nonce-value", false)
 
 	assert.Equal(t, "script-src 'nonce-nonce-value'; "+_cspValue, rec.Header().Get("Content-Security-Policy"))
 }
 
 func TestSetCSPHeader_WhenDisableCSPTrue_NoHeader(t *testing.T) {
-	orig := saveAppFlags()
-	origRuntime, origRuntimeSet := saveHomeRuntimeFlags()
-	defer restoreAppFlags(orig)
-	defer restoreHomeRuntimeFlags(origRuntime, origRuntimeSet)
-	define.AppFlags.DisableCSP = true
-	homeRuntimeFlags.Store(homeRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{DisableCSP: true})
 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	setCSPHeader(c, "")
+	setCSPHeader(c, "", false)
 
 	assert.Empty(t, rec.Header().Get("Content-Security-Policy"))
 }
 
 func TestSetCSPHeader_UsesStoredRuntimeDisableCSPAfterAppFlagsChange(t *testing.T) {
-	orig := saveAppFlags()
-	origRuntime, origRuntimeSet := saveHomeRuntimeFlags()
-	defer restoreAppFlags(orig)
-	defer restoreHomeRuntimeFlags(origRuntime, origRuntimeSet)
-
-	define.AppFlags.DisableCSP = false
-	homeRuntimeFlags.Store(homeRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{DisableCSP: false})
 	define.AppFlags.DisableCSP = true
 
 	e := echo.New()
@@ -1489,7 +1457,7 @@ func TestSetCSPHeader_UsesStoredRuntimeDisableCSPAfterAppFlagsChange(t *testing.
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	setCSPHeader(c, "nonce-value")
+	setCSPHeader(c, "nonce-value", false)
 
 	assert.Equal(t, "script-src 'nonce-nonce-value'; "+_cspValue, rec.Header().Get("Content-Security-Policy"))
 }
@@ -1842,19 +1810,20 @@ func TestPageAppearanceUsesPreviewDataURL(t *testing.T) {
 	assert.NotContains(t, style, "background-attachment:fixed")
 }
 
-func TestAppendAdaptiveColumnStyleUsesDesktopWrapAndMobileWaterfall(t *testing.T) {
-	var b strings.Builder
-	appendAdaptiveColumnStyle(&b, 4)
-	style := b.String()
-
-	assert.Contains(t, style, "@media (min-width:1201px){#page-home.pageview .container{padding-left:clamp(40px,4vw,250px);padding-right:clamp(40px,4vw,250px);}}")
-	assert.Contains(t, style, ".apps-surface{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(180px,calc((100% - (4 - 1) * 18px) / 4)),1fr));column-gap:18px;row-gap:0;align-items:start;}")
-	assert.Contains(t, style, ".apps-surface .app-container{float:none;width:auto;min-width:0;}")
+func TestAdaptiveColumnStyleUsesDesktopWrapAndMobileWaterfall(t *testing.T) {
+	style := define.PAGE_INLINE_STYLE
+	assert.Contains(t, style, "@media (min-width: 1201px) {#page-home.pageview .container {padding: 42px clamp(40px, 4vw, 250px);")
+	assert.Contains(t, style, ".apps-surface,.bookmark-module .bookmark-groups {display: grid;grid-template-columns: repeat(auto-fill, minmax(min(100%, max(180px, calc((100% + 18px) / var(--home-columns, 4) - 18px))), 1fr));")
+	assert.Contains(t, style, ".apps-surface .app-container {min-width: 0;")
+	assert.Contains(t, style, ".bookmark-module .bookmark-group-container {min-width: 0;")
+	assert.Contains(t, style, "@media (max-width: 560px) {.bookmark-module .bookmark-groups {display: block;column-count: min(2, var(--home-columns, 4));")
+	assert.Contains(t, style, "@media (max-width: 340px) {.bookmark-module .bookmark-groups {column-count: 1;")
 	assert.NotContains(t, style, "#container-apps .apps-container{display:grid")
-	assert.Contains(t, style, ".bookmark-module .bookmark-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(180px,calc((100% - (4 - 1) * 18px) / 4)),1fr));column-count:auto;column-gap:18px;gap:18px;align-items:start;}")
-	assert.Contains(t, style, ".bookmark-module .bookmark-group-container{break-inside:auto;display:block;width:auto;max-width:none;min-width:0;")
-	assert.Contains(t, style, "@media (max-width:560px){.bookmark-module .bookmark-groups{display:block;column-count:2;column-gap:18px;}")
 	assert.NotContains(t, style, ";};}")
+	for _, columns := range []int{1, 4, 8} {
+		custom := customHomeStyle(model.Application{HomeMaxColumns: columns}, background.Assets{})
+		assert.Contains(t, string(custom), fmt.Sprintf("--home-columns:%d;", columns))
+	}
 }
 
 func TestApplicationSubdirectoryModalStyleContracts(t *testing.T) {
@@ -1955,7 +1924,7 @@ func TestGenerateTemplatesUseRequestScopedDynamicURL(t *testing.T) {
 		t.Fatalf("write bookmarks.yml: %v", err)
 	}
 
-	options := model.Application{}
+	options := model.Application{ShowBookmarks: true}
 	firstURL := fn.ParseRequestURLTo(mustRequestForHost(t, "http://alpha.example.test/"))
 	secondURL := fn.ParseRequestURLTo(mustRequestForHost(t, "https://beta.example.test:9443/"))
 
@@ -1966,7 +1935,8 @@ func TestGenerateTemplatesUseRequestScopedDynamicURL(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			html, err := GenerateApplicationsTemplateWithLocalAndURLErr("", &options, false, &firstURL)
+			apps, err := generateApplications("", &options, &firstURL, true)
+			html := apps.HTML
 			if err != nil {
 				errCh <- fmt.Errorf("applications first request failed: %w", err)
 				return
@@ -1977,7 +1947,8 @@ func TestGenerateTemplatesUseRequestScopedDynamicURL(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			html, err := GenerateBookmarkTemplateWithLocalAndURLErr("", &options, false, &secondURL)
+			bookmarks, err := generateBookmarkModules("", &options, &secondURL, true)
+			html := bookmarks.Bookmarks
 			if err != nil {
 				errCh <- fmt.Errorf("bookmarks second request failed: %w", err)
 				return
@@ -2271,7 +2242,7 @@ func TestGenerateBookmarkTemplatePlacesUncategorizedBookmarksInSeparateGroup(t *
 	if !strings.Contains(got, "Ungrouped One") {
 		t.Fatalf("expected ungrouped bookmark to be rendered, got %s", got)
 	}
-	if strings.Contains(got, "Ungrouped One</span></a></li></ul></div><div class=\"bookmark-group-container pull-left\"><h3 class=\"bookmark-group-title\">Category 1") {
+	if strings.Contains(got, "Ungrouped One</span></a></li></ul></div><div class=\"bookmark-group-container\"><h3 class=\"bookmark-group-title\">Category 1") {
 		t.Fatalf("expected ungrouped bookmark not to be merged into first category, got %s", got)
 	}
 }
@@ -2302,7 +2273,7 @@ func TestRenderReturnsStyledErrorPageWhenBookmarksBroken(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	if err := render(c, ""); err != nil {
+	if err := pageHome(c); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	if rec.Code != http.StatusInternalServerError {
@@ -2339,7 +2310,7 @@ func TestRenderReturnsStyledErrorPageWhenBookmarksCategoriesInvalid(t *testing.T
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	if err := render(c, ""); err != nil {
+	if err := pageHome(c); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	if rec.Code != http.StatusInternalServerError {
@@ -2438,7 +2409,7 @@ func TestRenderReturnsStyledErrorPageWhenConfigValuesInvalid(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	if err := render(c, ""); err != nil {
+	if err := pageHome(c); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	if rec.Code != http.StatusInternalServerError {
@@ -2469,7 +2440,7 @@ func TestRenderReturnsStyledErrorPageWhenThemeInvalid(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	if err := render(c, ""); err != nil {
+	if err := pageHome(c); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	if rec.Code != http.StatusInternalServerError {
@@ -2897,7 +2868,7 @@ func TestRenderUsesEngineSearchHintsWhenModeIsEngineRenderer(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	if err := render(c, ""); err != nil {
+	if err := pageHome(c); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 }
@@ -2925,7 +2896,7 @@ func TestRenderUsesEngineSearchHintsAndTargetWhenModeIsEngineNewTab(t *testing.T
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	if err := render(c, ""); err != nil {
+	if err := pageHome(c); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 }
@@ -3202,26 +3173,30 @@ func (r homeSearchHintTargetRenderer) Render(c *echo.Context, w io.Writer, name 
 	return nil
 }
 
-func TestAppendConfiguredIconWarningsReportsLoadError(t *testing.T) {
-	origLoadFavorite := loadFavoriteBookmarks
-	origLoadNormal := loadNormalBookmarks
-	loadFavoriteBookmarks = func() (model.Bookmarks, error) {
-		return model.Bookmarks{}, fmt.Errorf("apps config missing")
-	}
-	loadNormalBookmarks = func() (model.Bookmarks, error) {
-		return model.Bookmarks{}, fmt.Errorf("bookmarks config missing")
-	}
-	defer func() {
-		loadFavoriteBookmarks = origLoadFavorite
-		loadNormalBookmarks = origLoadNormal
-	}()
-
-	warnings := appendConfiguredIconWarnings("zh", "FILLING", true, true, nil)
-	if len(warnings) != 2 {
-		t.Fatalf("expected 2 warnings, got %#v", warnings)
-	}
-	if !strings.Contains(warnings[0], "读取失败") || !strings.Contains(warnings[1], "读取失败") {
-		t.Fatalf("expected load failure warnings, got %#v", warnings)
+func TestRenderReportsSourceErrorsWithoutReloadingForIconWarnings(t *testing.T) {
+	usePrivateProjectionFixtures(t)
+	origApps, origBookmarks := loadFavoriteBookmarks, loadNormalBookmarks
+	t.Cleanup(func() { loadFavoriteBookmarks, loadNormalBookmarks = origApps, origBookmarks })
+	for _, source := range []string{"apps", "bookmarks"} {
+		t.Run(source, func(t *testing.T) {
+			calls := 0
+			broken := func() (model.Bookmarks, error) {
+				calls++
+				return model.Bookmarks{}, fmt.Errorf("%s config missing", source)
+			}
+			loadFavoriteBookmarks, loadNormalBookmarks = origApps, origBookmarks
+			if source == "apps" {
+				loadFavoriteBookmarks = broken
+			} else {
+				loadNormalBookmarks = broken
+			}
+			rec := httptest.NewRecorder()
+			c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
+			assert.NoError(t, pageHome(c))
+			assert.Equal(t, http.StatusInternalServerError, rec.Code)
+			assert.Contains(t, rec.Body.String(), source+" config missing")
+			assert.Equal(t, 1, calls)
+		})
 	}
 }
 
@@ -3241,7 +3216,7 @@ func TestRenderBookmarkItemUsesDedicatedLabelSpan(t *testing.T) {
 		Name: "Example",
 		URL:  "https://example.com",
 		Icon: "bookmark",
-	}, &model.Application{}, false, nil)
+	}, &model.Application{}, nil)
 
 	html := b.String()
 	if !strings.Contains(html, `class="bookmark-label"`) {
@@ -3256,7 +3231,7 @@ func TestBookmarkTooltipDescriptionAttributeEscapesAndTrims(t *testing.T) {
 		Name: "Example",
 		URL:  "https://example.com",
 		Desc: `  status "quoted" & <tag> 'single'  `,
-	}, &model.Application{IconMode: define.IconModeHidden}, false, nil)
+	}, &model.Application{IconMode: define.IconModeHidden}, nil)
 
 	html := b.String()
 	want := `data-bookmark-description="status &#34;quoted&#34; &amp; &lt;tag&gt; &#39;single&#39;"`
@@ -3276,7 +3251,7 @@ func TestBookmarkTooltipDescriptionAttributeOmittedWhenBlank(t *testing.T) {
 		Name: "Example",
 		URL:  "https://example.com",
 		Desc: " \t\r\n ",
-	}, &model.Application{IconMode: define.IconModeHidden}, false, nil)
+	}, &model.Application{IconMode: define.IconModeHidden}, nil)
 
 	if strings.Contains(b.String(), "data-bookmark-description") {
 		t.Fatalf("whitespace-only description must not emit tooltip data: %s", b.String())
@@ -3294,7 +3269,7 @@ func TestBookmarkTooltipIsNotAddedToApplicationCards(t *testing.T) {
 	}
 	t.Cleanup(func() { loadFavoriteBookmarks = originalLoader })
 
-	projection, err := generateApplicationProjectionWithLocalAndURLErr("", &model.Application{IconMode: define.IconModeHidden}, false, nil, true)
+	projection, err := generateApplications("", &model.Application{IconMode: define.IconModeHidden}, nil, true)
 	if err != nil {
 		t.Fatalf("generate application projection: %v", err)
 	}
@@ -3311,7 +3286,7 @@ func generateApplicationProjectionForItems(t *testing.T, items []model.Bookmark,
 	}
 	t.Cleanup(func() { loadFavoriteBookmarks = originalLoader })
 
-	projection, err := generateApplicationProjectionWithLocalAndURLErr(filter, &model.Application{IconMode: define.IconModeHidden}, false, nil, canViewPrivate)
+	projection, err := generateApplications(filter, &model.Application{IconMode: define.IconModeHidden}, nil, canViewPrivate)
 	if err != nil {
 		t.Fatalf("generate application projection: %v", err)
 	}
@@ -3502,9 +3477,7 @@ func TestBookmarkStylesDynamicSelectorsUseSharedModuleClass(t *testing.T) {
 		t.Fatalf("dynamic bookmark colors must not target only the legacy bookmark id: %s", style)
 	}
 
-	var b strings.Builder
-	appendAdaptiveColumnStyle(&b, 4)
-	adaptive := b.String()
+	adaptive := define.PAGE_INLINE_STYLE
 	if !strings.Contains(adaptive, `.bookmark-module .bookmark-groups`) || !strings.Contains(adaptive, `.bookmark-module .bookmark-group-container`) {
 		t.Fatalf("adaptive bookmark columns must target the shared module class: %s", adaptive)
 	}

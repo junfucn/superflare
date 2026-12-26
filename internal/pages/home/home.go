@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -30,70 +29,31 @@ import (
 	"github.com/junfuchang/superflare/internal/statuspage"
 )
 
-type homeRuntimeSnapshot struct {
-	DebugMode  bool
-	DisableCSP bool
-	Visibility string
-}
-
-type homeRuntimeHolder struct {
-	mu  sync.RWMutex
-	set bool
-	cfg homeRuntimeSnapshot
-}
-
-func (h *homeRuntimeHolder) Load() homeRuntimeSnapshot {
-	if h == nil {
-		return homeRuntimeSnapshot{}
-	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if !h.set {
-		return homeRuntimeSnapshot{}
-	}
-	return h.cfg
-}
-
-func (h *homeRuntimeHolder) Store(cfg homeRuntimeSnapshot) {
-	if h == nil {
-		return
-	}
-	h.mu.Lock()
-	h.set = true
-	h.cfg = cfg
-	h.mu.Unlock()
-}
-
-var homeRuntimeFlags = &homeRuntimeHolder{}
-
-func homeRuntimeSnapshotFromFlags(flags model.Flags) homeRuntimeSnapshot {
-	return homeRuntimeSnapshot{
-		DebugMode:  flags.DebugMode,
-		DisableCSP: flags.DisableCSP,
-		Visibility: strings.TrimSpace(flags.Visibility),
-	}
-}
-
-func StoreRuntimeFlags(flags model.Flags) {
-	homeRuntimeFlags.Store(homeRuntimeSnapshotFromFlags(flags))
-}
-
-func currentHomeRuntime() homeRuntimeSnapshot {
-	homeRuntimeFlags.mu.RLock()
-	hasValue := homeRuntimeFlags.set
-	cfg := homeRuntimeFlags.cfg
-	homeRuntimeFlags.mu.RUnlock()
-	if hasValue {
-		return cfg
-	}
-	cfg = homeRuntimeSnapshotFromFlags(define.CurrentAppRuntimeFlags())
-	homeRuntimeFlags.Store(cfg)
-	return cfg
-}
-
 const _cspValue = "object-src 'none'; base-uri 'none'; require-trusted-types-for 'script';"
 const _cspScriptNone = "script-src 'none'; "
-const _inlineClockScript = `(function(){var container=document.getElementById("live-datetime");if(!container){return;}var dateNode=container.querySelector('[data-role="date"]');var dayNode=container.querySelector('[data-role="day"]');var timeNode=container.querySelector('[data-role="time"]');var locale=container.getAttribute("data-locale")||"zh";var browserLocale=locale==="en"?"en-US":"zh-CN";function formatDate(now){if(locale==="en"){return new Intl.DateTimeFormat(browserLocale,{month:"short",day:"2-digit",year:"numeric"}).format(now);}return new Intl.DateTimeFormat(browserLocale,{year:"numeric",month:"long",day:"numeric"}).format(now);}function formatDay(now){return new Intl.DateTimeFormat(browserLocale,{weekday:"long"}).format(now);}function pad(num){return String(num).padStart(2,"0");}function tick(){var now=new Date();if(dateNode){dateNode.textContent=formatDate(now);}if(dayNode){dayNode.textContent=formatDay(now);}if(timeNode){timeNode.textContent=[pad(now.getHours()),pad(now.getMinutes()),pad(now.getSeconds())].join(":");}}tick();window.setInterval(tick,1000);}());`
+const _inlineClockScript = `(function(){
+ const clock = document.getElementById("live-datetime");
+ const date = clock.querySelector('[data-role="date"]');
+ const day = clock.querySelector('[data-role="day"]');
+ const time = clock.querySelector('[data-role="time"]');
+ const en = clock.dataset.locale === "en";
+ const locale = en ? "en-US" : "zh-CN";
+ const dateFormat = new Intl.DateTimeFormat(locale, {year:"numeric", month:en ? "short" : "long", day:en ? "2-digit" : "numeric"});
+ const dayFormat = new Intl.DateTimeFormat(locale, {weekday:"long"});
+ let lastDate;
+ function tick(){
+  const now = new Date();
+  const today = now.toDateString();
+  if (today !== lastDate) {
+   date.textContent = dateFormat.format(now);
+   day.textContent = dayFormat.format(now);
+   lastDate = today;
+  }
+  time.textContent = now.toTimeString().slice(0,8);
+ }
+ tick();
+ window.setInterval(tick,1000);
+}());`
 const _inlineBackgroundLoaderScript = background.InlineLoaderScript
 const _inlineBookmarkTooltipScript = `(function(){var selector="[data-bookmark-description]";var tooltipId="bookmark-description-tooltip";var tooltip=document.getElementById(tooltipId);if(!tooltip){tooltip=document.createElement("div");tooltip.id=tooltipId;tooltip.className="bookmark-description-tooltip";tooltip.setAttribute("role","tooltip");tooltip.hidden=true;document.body.appendChild(tooltip);}var hoverTarget=null;var hoverReady=false;var hoverTimer=null;var focusTarget=null;var suppressedHoverTarget=null;var suppressedFocusTarget=null;var activeTarget=null;var originalAriaDescribedBy=null;function cancelHoverTimer(){if(hoverTimer!==null){window.clearTimeout(hoverTimer);hoverTimer=null;}}function clearHover(){cancelHoverTimer();hoverTarget=null;hoverReady=false;}function restoreDescription(){if(!activeTarget){return;}if(originalAriaDescribedBy===null){activeTarget.removeAttribute("aria-describedby");}else{activeTarget.setAttribute("aria-describedby",originalAriaDescribedBy);}activeTarget=null;originalAriaDescribedBy=null;}function hideRendered(){restoreDescription();tooltip.hidden=true;tooltip.textContent="";}function position(target){var gap=8;var targetRect=target.getBoundingClientRect();var tooltipRect=tooltip.getBoundingClientRect();var left=targetRect.left+(targetRect.width-tooltipRect.width)/2;var top=targetRect.bottom+gap;if(top+tooltipRect.height>window.innerHeight-gap){top=targetRect.top-tooltipRect.height-gap;}left=Math.max(gap,Math.min(left,window.innerWidth-tooltipRect.width-gap));top=Math.max(gap,Math.min(top,window.innerHeight-tooltipRect.height-gap));tooltip.style.left=Math.round(left)+"px";tooltip.style.top=Math.round(top)+"px";}function show(target){if(!target||!target.isConnected){hideRendered();return;}var description=target.getAttribute("data-bookmark-description");if(!description||!description.trim()){hideRendered();return;}if(activeTarget!==target){restoreDescription();if(!target.isConnected){hideRendered();return;}activeTarget=target;originalAriaDescribedBy=target.getAttribute("aria-describedby");var describedBy=originalAriaDescribedBy?originalAriaDescribedBy.trim().split(/\s+/):[];if(describedBy.indexOf(tooltipId)===-1){describedBy.push(tooltipId);}target.setAttribute("aria-describedby",describedBy.join(" "));}tooltip.textContent=description;tooltip.hidden=false;position(target);}function reconcile(){if(hoverTarget&&!hoverTarget.isConnected){clearHover();}if(focusTarget&&!focusTarget.isConnected){focusTarget=null;}var target=focusTarget||(hoverReady?hoverTarget:null);if(!target){hideRendered();return;}show(target);}function reset(){clearHover();focusTarget=null;hideRendered();}function findTarget(event){var origin=event.target;if(!origin||!origin.closest){return null;}return origin.closest(selector);}function movedWithin(target,relatedTarget){return relatedTarget&&target.contains(relatedTarget);}document.addEventListener("pointerover",function(event){var target=findTarget(event);if(suppressedHoverTarget&&target!==suppressedHoverTarget&&event.target&&event.target.isConnected){suppressedHoverTarget=null;}if(!target||movedWithin(target,event.relatedTarget)){return;}if(target===suppressedHoverTarget){clearHover();reconcile();return;}clearHover();hoverTarget=target;var scheduledTarget=target;hoverTimer=window.setTimeout(function(){hoverTimer=null;if(hoverTarget!==scheduledTarget||!scheduledTarget.isConnected){if(hoverTarget===scheduledTarget){hoverTarget=null;hoverReady=false;}reconcile();return;}hoverReady=true;reconcile();},500);reconcile();});document.addEventListener("pointerout",function(event){var target=findTarget(event);if(!target||movedWithin(target,event.relatedTarget)){return;}if(target===suppressedHoverTarget&&event.relatedTarget&&event.relatedTarget.isConnected){suppressedHoverTarget=null;}if(target===hoverTarget){clearHover();reconcile();}});document.addEventListener("focusin",function(event){var target=findTarget(event);if(suppressedFocusTarget&&target!==suppressedFocusTarget&&event.target&&event.target.isConnected){suppressedFocusTarget=null;}if(target===suppressedFocusTarget){focusTarget=null;reconcile();return;}if(target&&target.isConnected){focusTarget=target;reconcile();}});document.addEventListener("focusout",function(event){var target=findTarget(event);if(!target||movedWithin(target,event.relatedTarget)){return;}if(target===suppressedFocusTarget&&event.relatedTarget&&event.relatedTarget.isConnected){suppressedFocusTarget=null;}if(target===focusTarget){focusTarget=null;reconcile();}});function resetOnActivation(event){var target=findTarget(event);if(!target||(event.type==="auxclick"&&event.button!==1)){return;}suppressedHoverTarget=target;suppressedFocusTarget=target;reset();}document.addEventListener("click",resetOnActivation,true);document.addEventListener("auxclick",resetOnActivation,true);function cleanupDisconnectedTargets(){var changed=false;if(hoverTarget&&!hoverTarget.isConnected){clearHover();changed=true;}if(focusTarget&&!focusTarget.isConnected){focusTarget=null;changed=true;}if(suppressedHoverTarget&&!suppressedHoverTarget.isConnected){suppressedHoverTarget=null;changed=true;}if(suppressedFocusTarget&&!suppressedFocusTarget.isConnected){suppressedFocusTarget=null;changed=true;}if(activeTarget&&!activeTarget.isConnected){changed=true;}if(changed){reconcile();}}var observer=new MutationObserver(cleanupDisconnectedTargets);observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("scroll",reset,true);document.addEventListener("keydown",function(event){if(event.key==="Escape"){reset();}});document.addEventListener("visibilitychange",reset);window.addEventListener("pagehide",reset);}());`
 const _inlineHomeDialogScript = `(function(){
@@ -218,41 +178,35 @@ syncModal();
 
 var cryptoRandRead = rand.Read
 
-func setCSPHeader(c *echo.Context, scriptNonce string, customScripts ...bool) {
-	if !currentHomeRuntime().DisableCSP {
-		policy := getCSPValue(scriptNonce)
-		if len(customScripts) > 0 && customScripts[0] {
-			// Analytics loaders create child scripts and assign their URLs.
-			// Trust nonce-authorized loaders without requiring Trusted Types.
-			policy = "script-src 'nonce-" + scriptNonce + "' 'strict-dynamic'; object-src 'none'; base-uri 'none';"
-		}
-		c.Response().Header().Set("Content-Security-Policy", policy)
+func setCSPHeader(c *echo.Context, scriptNonce string, customScripts bool) {
+	if define.CurrentAppRuntimeFlags().DisableCSP {
+		return
 	}
+	policy := getCSPValue(scriptNonce)
+	if customScripts {
+		// Trust nonce-authorized analytics loaders that create child scripts.
+		policy = "script-src 'nonce-" + scriptNonce + "' 'strict-dynamic'; object-src 'none'; base-uri 'none';"
+	}
+	c.Response().Header().Set("Content-Security-Policy", policy)
+}
+
+func backgroundOpacity(options model.Application) float64 {
+	return float64(min(max(options.BackgroundOpacity, 0), 100)) / 100
 }
 
 func customHomeStyle(options model.Application, assets background.Assets) template.HTML {
 	var b strings.Builder
-	hasBackground := assets.Enabled
 	if assets.Enabled {
-		opacity := options.BackgroundOpacity
-		if opacity < 0 {
-			opacity = 0
-		}
-		if opacity > 100 {
-			opacity = 100
-		}
-		blur := options.BackgroundBlur
-		if blur < 0 {
-			blur = 0
-		}
+		opacity := strconv.FormatFloat(backgroundOpacity(options), 'f', 2, 64)
+		blur := max(options.BackgroundBlur, 0)
 		b.WriteString(`<style>.page-background{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;}.page-background img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center center;transform:scale(1.08);filter:blur(`)
 		b.WriteString(strconv.Itoa(blur))
 		b.WriteString(`px);opacity:`)
-		b.WriteString(strconv.FormatFloat(float64(opacity)/100, 'f', 2, 64))
+		b.WriteString(opacity)
 		b.WriteString(`;}body.has-preview-background,body.has-loaded-background{background-image:none !important;}.page-background-preview{opacity:0;}.page-background.has-preview .page-background-preview{opacity:`)
-		b.WriteString(strconv.FormatFloat(float64(opacity)/100, 'f', 2, 64))
+		b.WriteString(opacity)
 		b.WriteString(`;}.page-background-full{opacity:0;}.page-background.is-loaded .page-background-preview{opacity:0;}.page-background.is-loaded .page-background-full{opacity:`)
-		b.WriteString(strconv.FormatFloat(float64(opacity)/100, 'f', 2, 64))
+		b.WriteString(opacity)
 		b.WriteString(`;}.page-background.is-failed .page-background-full{opacity:0;}</style>`)
 		if assets.AccentColor != "" {
 			b.WriteString(`<style>body{--scrollbar-accent:`)
@@ -266,17 +220,16 @@ func customHomeStyle(options model.Application, assets background.Assets) templa
 		b.WriteString(`px;}</style>`)
 	}
 	if options.HomeMaxColumns > 0 {
-		appendAdaptiveColumnStyle(&b, options.HomeMaxColumns)
+		b.WriteString(`<style>body{--home-columns:`)
+		b.WriteString(strconv.Itoa(options.HomeMaxColumns))
+		b.WriteString(`;}</style>`)
 	}
 	if options.GlassEffect != "" && options.GlassEffect != "none" && options.GlassIntensity > 0 {
-		intensity := options.GlassIntensity
-		if intensity > 100 {
-			intensity = 100
-		}
+		intensity := min(options.GlassIntensity, 100)
 		blur := 6 + intensity/4
 		tintAlpha := 0.06 + float64(intensity)/520
 		highlightAlpha := 0.12 + float64(intensity)/480
-		if !hasBackground {
+		if !assets.Enabled {
 			b.WriteString(`<style>body.glass-frosted,body.glass-liquid{background-image:radial-gradient(circle at top,rgba(255,255,255,`)
 			b.WriteString(strconv.FormatFloat(tintAlpha, 'f', 3, 64))
 			b.WriteString(`),transparent 58%),linear-gradient(180deg,rgba(255,255,255,`)
@@ -357,26 +310,14 @@ func pageAppearance(options model.Application, assets background.Assets) (templa
 	if previewSource == "" {
 		return template.CSS(base), styleWarning, nil
 	}
-	opacity := options.BackgroundOpacity
-	if opacity < 0 {
-		opacity = 0
-	}
-	if opacity > 100 {
-		opacity = 100
-	}
-	overlayAlpha := 1 - (float64(opacity) / 100)
-	backgroundColor := extractBodyBackgroundColor(base)
-
 	var b strings.Builder
 	b.WriteString(base)
-	if overlayAlpha > 0 {
-		if backgroundColor == "" {
-			backgroundColor = "rgba(26,26,26,1)"
-		}
+	if overlayAlpha := 1 - backgroundOpacity(options); overlayAlpha > 0 {
+		overlay := rgbaOverlay(extractBodyBackgroundColor(base), overlayAlpha)
 		b.WriteString(`background-image:linear-gradient(`)
-		b.WriteString(rgbaOverlay(backgroundColor, overlayAlpha))
+		b.WriteString(overlay)
 		b.WriteString(`,`)
-		b.WriteString(rgbaOverlay(backgroundColor, overlayAlpha))
+		b.WriteString(overlay)
 		b.WriteString(`),url('`)
 	} else {
 		b.WriteString(`background-image:url('`)
@@ -387,21 +328,13 @@ func pageAppearance(options model.Application, assets background.Assets) (templa
 }
 
 func extractBodyBackgroundColor(base string) string {
-	const prefix = "--color-background:"
-	idx := strings.Index(base, prefix)
-	if idx < 0 {
-		return ""
-	}
-	start := idx + len(prefix)
-	end := strings.Index(base[start:], ";")
-	if end < 0 {
-		return strings.TrimSpace(base[start:])
-	}
-	return strings.TrimSpace(base[start : start+end])
+	_, rest, _ := strings.Cut(base, "--color-background:")
+	color, _, _ := strings.Cut(rest, ";")
+	return strings.TrimSpace(color)
 }
 
 func rgbaOverlay(color string, alpha float64) string {
-	alpha = clampFloat(alpha, 0, 1)
+	alpha = min(max(alpha, 0), 1)
 	color = strings.TrimSpace(color)
 	if strings.HasPrefix(color, "#") {
 		if r, g, b, ok := hexToRGB(color); ok {
@@ -440,52 +373,11 @@ func hexToRGB(color string) (int, int, int, bool) {
 	}
 }
 
-func clampFloat(value float64, min float64, max float64) float64 {
-	if value < min {
-		return min
-	}
-	if value > max {
-		return max
-	}
-	return value
-}
-
-func appendAdaptiveColumnStyle(b *strings.Builder, maxColumns int) {
-	if maxColumns < 1 {
-		return
-	}
-	if maxColumns > 8 {
-		maxColumns = 8
-	}
-	const (
-		minColumnWidth    = 180
-		appColumnGap      = 18
-		bookmarkColumnGap = 18
-		bookmarkMasonryAt = 560
-	)
-	b.WriteString(`<style>`)
-	b.WriteString(`@media (min-width:1201px){#page-home.pageview .container{padding-left:clamp(40px,4vw,250px);padding-right:clamp(40px,4vw,250px);}}`)
-	b.WriteString(fmt.Sprintf(`.apps-surface{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(%dpx,calc((100%% - (%d - 1) * %dpx) / %d)),1fr));column-gap:%dpx;row-gap:0;align-items:start;}.apps-surface .app-container{float:none;width:auto;min-width:0;}.bookmark-module .bookmark-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(%dpx,calc((100%% - (%d - 1) * %dpx) / %d)),1fr));column-count:auto;column-gap:%dpx;gap:%dpx;align-items:start;}.bookmark-module .bookmark-group-container{break-inside:auto;display:block;width:auto;max-width:none;min-width:0;float:none;margin-bottom:0;vertical-align:top;align-self:start;}`,
-		minColumnWidth, maxColumns, appColumnGap, maxColumns, appColumnGap,
-		minColumnWidth, maxColumns, bookmarkColumnGap, maxColumns, bookmarkColumnGap, bookmarkColumnGap,
-	))
-	mobileColumns := 2
-	if maxColumns < mobileColumns {
-		mobileColumns = maxColumns
-	}
-	if mobileColumns < 1 {
-		mobileColumns = 1
-	}
-	b.WriteString(fmt.Sprintf(`@media (max-width:%dpx){.bookmark-module .bookmark-groups{display:block;column-count:%d;column-gap:%dpx;}.bookmark-module .bookmark-group-container{break-inside:avoid;display:inline-block;width:100%%;max-width:none;min-width:0;float:none;margin-bottom:%dpx;vertical-align:top;}}`, bookmarkMasonryAt, mobileColumns, bookmarkColumnGap, bookmarkColumnGap))
-	b.WriteString(`@media (max-width:340px){.bookmark-module .bookmark-groups{column-count:1;}}`)
-	b.WriteString(`</style>`)
-}
-
 func RegisterRouting(e *echo.Echo) {
 	e.GET(define.RegularPages.Home.Path, pageHome)
 	e.POST(define.RegularPages.Home.Path, pageSearch)
 	e.GET(define.RegularPages.Help.Path, renderHelp)
-	if currentHomeRuntime().Visibility != "PRIVATE" {
+	if !strings.EqualFold(strings.TrimSpace(define.CurrentAppRuntimeFlags().Visibility), "PRIVATE") {
 		e.GET(define.RegularPages.Applications.Path, pageApplication)
 		e.GET(define.RegularPages.Bookmarks.Path, pageBookmark)
 	} else {
@@ -495,7 +387,7 @@ func RegisterRouting(e *echo.Echo) {
 }
 
 func pageHome(c *echo.Context) error {
-	return render(c, "")
+	return renderPage(c, seo.PageHome, "")
 }
 
 func canViewPrivateItems(c *echo.Context) bool {
@@ -519,108 +411,196 @@ func resolveHomeAssets(options model.Application) (background.Assets, error) {
 }
 
 func renderHelp(c *echo.Context) error {
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareHomeOptionsForRender(options)
-	now := time.Now()
-	locale := options.Locale
-	assets, renderWarnings := resolveHomeAssetsForRender(options, renderWarnings)
-	pageStyle, styleWarning, err := pageAppearance(options, assets)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	hasDialog := homeDialogsEnabled(options, renderWarnings, false)
-	scriptNonce, err := maybeMakeScriptNonce(options.ShowDateTime || assets.Enabled || hasAsyncSiteIconRefresh(options) || hasCustomScripts(options) || hasDialog)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	setCSPHeader(c, scriptNonce, hasCustomScripts(options))
-	bodyClassName := getBodyClassName(options)
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["PageName"] = "Home"
-	m["PageAppearance"] = pageStyle
-	m["SettingPages"] = define.SettingPages
-	m["DebugMode"] = currentHomeRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["HeroDate"] = now.Format(i18n.DateFormat(locale))
-	m["HeroTime"] = now.Format("15:04:05")
-	m["HeroDay"] = i18n.Weekday(locale, now.Weekday())
-	m["Greetings"] = i18n.T(locale, "page_help")
-	m["BookmarksURI"] = define.RegularPages.Bookmarks.Path
-	m["ApplicationsURI"] = define.RegularPages.Applications.Path
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["AppsTitle"] = resolveAppsTitle(options, locale)
-	m["BookmarksTitle"] = resolveBookmarksTitle(options, locale)
-	m["Applications"] = GenerateHelpTemplate(locale)
-	m["SearchKeyword"] = buildSearchPlaceholder(options, locale)
-	m["SearchHintLabel"] = buildSearchHintLabel(options, locale)
-	m["SearchMaxLength"] = searchQueryMaxRunes
-	m["SearchFormTarget"] = buildSearchFormTarget(options)
-	m["SearchFormRel"] = buildSearchFormRel(options)
-	m["HasKeyword"] = false
-	m["ShowSearchComponent"] = options.ShowSearchComponent
-	m["DisabledSearchAutoFocus"] = true
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	footer.BindTemplateData(m, options.Footer)
-	m["OptionOpenAppNewTab"] = options.OpenAppNewTab
-	m["OptionOpenBookmarkNewTab"] = options.OpenBookmarkNewTab
-	m["OptionShowTitle"] = options.ShowTitle
-	m["OptionShowDateTime"] = options.ShowDateTime
-	m["OptionShowApps"] = true
-	m["OptionShowBookmarks"] = false
-	m["OptionHideSettingsButton"] = options.HideSettingsButton
-	m["OptionHideHelpButton"] = options.HideHelpButton
-	m["OptionHideWarningsButton"] = options.HideWarningsButton
-	m["BodyClassName"] = template.HTMLAttr(bodyClassName)
-	m["BackgroundAssets"] = assets
-	m["HasBackgroundAssets"] = assets.Enabled
-	m["BackgroundHTML"] = renderBackgroundHTML(assets)
-	m["CustomHomeStyle"] = customHomeStyle(options, assets)
-	m["RenderWarnings"] = renderWarnings
-	m["HasRenderWarnings"] = len(renderWarnings) > 0
-	m["InlineHomeDialogScript"] = inlineHomeDialogScript(hasDialog)
-	m["ScriptNonce"] = scriptNonce
-	m["CustomScripts"] = renderCustomScripts(options.CustomScripts, scriptNonce)
-	m["InlineClockScript"] = template.JS(_inlineClockScript)
-	m["InlineBackgroundLoaderScript"] = template.JS(_inlineBackgroundLoaderScript)
-	m["InlineSiteIconRefreshScript"] = inlineSiteIconRefreshScript(options)
-	bindSEOData(m, options, c.Request(), seo.PageHelp, nil, false)
-	return templates.Render(c, http.StatusOK, "home.html", m)
+	return renderPage(c, seo.PageHelp, "")
+}
+
+func pageBookmark(c *echo.Context) error {
+	return renderPage(c, seo.PageBookmarks, "")
+}
+
+func pageApplication(c *echo.Context) error {
+	return renderPage(c, seo.PageApplications, "")
 }
 
 func pageSearch(c *echo.Context) error {
 	form, err := readSearchForm(c)
 	if err != nil {
-		status := echo.StatusCode(err)
-		return statuspage.HTML(c, status, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), status, err.Error()))
+		return pageError(c, echo.StatusCode(err), err.Error())
 	}
-	if err := statuspage.BindCurrentOptions(c); err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
+	return renderPage(c, seo.PageHome, strings.TrimSpace(form.Get("search")))
+}
+
+func pageError(c *echo.Context, status int, message string) error {
+	return statuspage.HTML(c, status, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), status, message))
+}
+
+func renderPage(c *echo.Context, kind seo.PageKind, filter string) error {
 	options, err := data.GetAllSettingsOptions()
 	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
+		statuspage.BindOptionsLoadError(c, err)
+		return pageError(c, http.StatusInternalServerError, err.Error())
 	}
-	search := strings.TrimSpace(form.Get("search"))
-	if utf8.RuneCountInString(search) > searchQueryMaxRunes {
-		return statuspage.HTML(c, http.StatusBadRequest, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusBadRequest, "search query too long"))
-	}
-	if shouldUseExternalSearch(options) && search != "" {
-		if target, err := buildSearchEngineURL(options, search); err == nil {
-			return c.Redirect(http.StatusFound, target)
+	statuspage.BindOptions(c, options)
+	options, warnings := statuspage.PrepareHomeOptionsForRender(options)
+	locale := options.Locale
+	subPage := kind == seo.PageBookmarks || kind == seo.PageApplications
+	if kind == seo.PageHome {
+		if utf8.RuneCountInString(filter) > searchQueryMaxRunes {
+			return pageError(c, http.StatusBadRequest, "search query too long")
+		}
+		if shouldUseExternalSearch(options) {
+			if filter != "" {
+				if target, err := buildSearchEngineURL(options, filter); err == nil {
+					return c.Redirect(http.StatusFound, target)
+				}
+			}
+			if _, err := buildSearchEngineURL(options, "example"); err != nil {
+				options.SearchMode = "bookmarks"
+				warnings = append(warnings, i18n.T(locale, "search_engine_custom_template_fallback"))
+			}
 		}
 	}
-	return render(c, search)
+
+	assets, warnings := resolveHomeAssetsForRender(options, warnings)
+	pageStyle, styleWarning, err := pageAppearance(options, assets)
+	if err != nil {
+		return pageError(c, http.StatusInternalServerError, err.Error())
+	}
+	if styleWarning != "" {
+		warnings = append(warnings, styleWarning)
+	}
+
+	options.ShowApps = kind == seo.PageHelp || options.ShowApps && (kind == seo.PageHome || kind == seo.PageApplications)
+	options.ShowBookmarks = options.ShowBookmarks && (kind == seo.PageHome || kind == seo.PageBookmarks)
+	options.ShowFavorites = options.ShowFavorites && kind == seo.PageHome
+	apps, bookmarks, err := loadPageContent(c, &options, kind, filter)
+	if err != nil {
+		return pageError(c, http.StatusInternalServerError, err.Error())
+	}
+	warnings = appendConfiguredIconWarnings(locale, options.IconMode, apps.items, bookmarks.items, warnings)
+
+	hasNetworkLinks := hasLocalNetworkLinks(apps.items, bookmarks.items)
+	hasDialog := homeDialogsEnabled(options, warnings, apps.HasDirectories)
+	showClock := !subPage && options.ShowDateTime
+	customScripts := hasCustomScripts(options)
+	iconScript := inlineSiteIconRefreshScript(options)
+	needsScript := showClock || assets.Enabled || iconScript != "" || hasNetworkLinks || bookmarks.HasDescriptions || hasDialog || customScripts
+	scriptNonce, err := maybeMakeScriptNonce(needsScript)
+	if err != nil {
+		return pageError(c, http.StatusInternalServerError, err.Error())
+	}
+	setCSPHeader(c, scriptNonce, customScripts)
+
+	m := pool.GetTemplateMap()
+	defer pool.PutTemplateMap(m)
+	m["Locale"] = locale
+	m["DebugMode"] = define.CurrentAppRuntimeFlags().DebugMode
+	m["PageInlineStyle"] = define.GetPageInlineStyle()
+	m["PageAppearance"] = pageStyle
+	input := seo.PageOptions(options, c.Request(), kind)
+	m["SubPage"] = subPage
+	if subPage {
+		m["PageName"] = input.Name
+	} else {
+		bindHeroAndSearch(m, options, kind, filter)
+	}
+	bindPageContent(m, &options, filter, apps, bookmarks)
+	m["OptionTitle"] = options.Title
+	m["OptionSiteIcon"] = options.SiteIcon
+	footer.BindTemplateData(m, options.Footer)
+	m["OptionHideSettingsButton"] = options.HideSettingsButton
+	m["OptionHideHelpButton"] = options.HideHelpButton
+	m["OptionHideWarningsButton"] = options.HideWarningsButton
+	m["BodyClassName"] = template.HTMLAttr(getBodyClassName(options))
+	m["HasBackgroundAssets"] = assets.Enabled
+	m["BackgroundHTML"] = renderBackgroundHTML(assets)
+	m["CustomHomeStyle"] = customHomeStyle(options, assets)
+	m["RenderWarnings"] = warnings
+	m["HasRenderWarnings"] = len(warnings) > 0
+	m["ScriptNonce"] = scriptNonce
+	m["CustomScripts"] = renderCustomScripts(options.CustomScripts, scriptNonce)
+	m["InlineHomeDialogScript"] = inlineHomeDialogScript(hasDialog)
+	m["InlineBackgroundLoaderScript"] = template.JS(_inlineBackgroundLoaderScript)
+	m["InlineSiteIconRefreshScript"] = iconScript
+	m["InlineBookmarkTooltipScript"] = inlineBookmarkTooltipScript(bookmarks.HasDescriptions)
+	bindLocalNetwork(m, options, c.Request(), hasNetworkLinks)
+	input.NoIndex = filter != ""
+	input.Items = seoLinks(kind, apps.items, bookmarks.items)
+	seo.BuildTemplateData(m, input)
+	return templates.Render(c, http.StatusOK, "home.html", m)
+}
+
+func loadPageContent(c *echo.Context, options *model.Application, kind seo.PageKind, filter string) (applicationProjection, bookmarkModules, error) {
+	var apps applicationProjection
+	if kind == seo.PageHelp {
+		apps.HTML = GenerateHelpTemplate(options.Locale)
+		return apps, bookmarkModules{}, nil
+	}
+	if !options.ShowApps && !options.ShowBookmarks && !options.ShowFavorites {
+		return apps, bookmarkModules{}, nil
+	}
+	requestURL := fn.ParseRequestURLTo(c.Request())
+	canViewPrivate := canViewPrivateItems(c)
+	if options.ShowApps {
+		var err error
+		apps, err = generateApplications(filter, options, &requestURL, canViewPrivate)
+		if err != nil {
+			return apps, bookmarkModules{}, err
+		}
+	}
+	bookmarks, err := generateBookmarkModules(filter, options, &requestURL, canViewPrivate)
+	return apps, bookmarks, err
+}
+
+func bindPageContent(m map[string]any, options *model.Application, filter string, apps applicationProjection, bookmarks bookmarkModules) {
+	locale := options.Locale
+	m["BookmarksURI"] = define.RegularPages.Bookmarks.Path
+	m["ApplicationsURI"] = define.RegularPages.Applications.Path
+	m["SettingsURI"] = define.RegularPages.Settings.Path
+	m["AppsTitle"] = sectionTitle(options.AppsTitle, locale, "apps")
+	m["FavoritesTitle"] = sectionTitle(strings.TrimSpace(options.FavoritesTitle), locale, "favorites")
+	m["BookmarksTitle"] = sectionTitle(options.BookmarksTitle, locale, "bookmarks")
+	m["Applications"] = apps.HTML
+	m["ApplicationSubdirectoryModals"] = apps.Modals
+	m["HasApplicationSubdirectories"] = apps.HasDirectories
+	m["Bookmarks"] = bookmarks.Bookmarks
+	m["Favorites"] = bookmarks.Favorites
+	m["OptionShowApps"] = options.ShowApps && (filter == "" || len(apps.items) > 0)
+	m["OptionShowFavorites"] = bookmarks.Favorites != ""
+	m["OptionShowBookmarks"] = options.ShowBookmarks && (filter == "" || len(bookmarks.items) > 0)
+	m["HasKeyword"] = filter != ""
+	if filter != "" {
+		m["SearchResultLabel"] = i18n.Tf(locale, "search_result", filter)
+		m["SearchNoResults"] = len(apps.items) == 0 && len(bookmarks.items) == 0
+	}
+}
+
+func bindHeroAndSearch(m map[string]any, options model.Application, kind seo.PageKind, filter string) {
+	locale := options.Locale
+	m["OptionShowDateTime"] = options.ShowDateTime
+	if options.ShowDateTime {
+		now := time.Now()
+		m["HeroDate"] = now.Format(i18n.DateFormat(locale))
+		m["HeroTime"] = now.Format("15:04:05")
+		m["HeroDay"] = i18n.Weekday(locale, now.Weekday())
+		m["InlineClockScript"] = template.JS(_inlineClockScript)
+	}
+	m["OptionShowTitle"] = options.ShowTitle
+	if kind == seo.PageHelp {
+		m["Greetings"] = i18n.T(locale, "page_help")
+	} else {
+		m["Greetings"] = getGreeting(options.Greetings, locale)
+	}
+	m["ShowSearchComponent"] = options.ShowSearchComponent
+	m["DisabledSearchAutoFocus"] = kind == seo.PageHelp || options.DisabledSearchAutoFocus
+	m["SearchKeyword"] = buildSearchPlaceholder(options, locale)
+	m["SearchHintLabel"] = buildSearchHintLabel(options, locale)
+	m["SearchMaxLength"] = searchQueryMaxRunes
+	m["SearchValue"] = filter
+	if shouldUseExternalSearch(options) && strings.EqualFold(strings.TrimSpace(options.SearchEngineOpenMode), "new-tab") {
+		m["SearchFormTarget"] = "_blank"
+		m["SearchFormRel"] = "noopener noreferrer"
+	}
 }
 
 func getGreeting(greeting, locale string) string {
@@ -661,336 +641,28 @@ func splitGreetingOptions(greeting string) []string {
 	return result
 }
 
-func pageBookmark(c *echo.Context) error {
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareHomeOptionsForRender(options)
-	locale := options.Locale
-	requestURL := fn.ParseRequestURLTo(c.Request())
-	assets, renderWarnings := resolveHomeAssetsForRender(options, renderWarnings)
-	pageStyle, styleWarning, err := pageAppearance(options, assets)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	canViewPrivate := canViewPrivateItems(c)
-	bookmarkModules, err := generateBookmarkModules("", &options, fn.RequestLooksLocalNetwork(c.Request()), &requestURL, canViewPrivate, options.ShowBookmarks, false)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	renderWarnings = appendConfiguredIconWarningsForItems(locale, options.IconMode, false, nil, options.ShowBookmarks, bookmarkModules.items, renderWarnings)
-	hasBookmarkDescriptions := options.ShowBookmarks && bookmarkModules.BookmarksHaveDescriptions
-	hasNetworkLinks := hasLocalNetworkLinks(bookmarkModules.items)
-	hasDialog := homeDialogsEnabled(options, renderWarnings, false)
-	scriptNonce, err := maybeMakeScriptNonce(hasNetworkLinks || assets.Enabled || hasAsyncSiteIconRefresh(options) || hasBookmarkDescriptions || hasCustomScripts(options) || hasDialog)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	setCSPHeader(c, scriptNonce, hasCustomScripts(options))
-	bodyClassName := getBodyClassName(options)
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["DebugMode"] = currentHomeRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["PageName"] = i18n.T(locale, "page_bookmarks")
-	m["SubPage"] = true
-	m["PageAppearance"] = pageStyle
-	m["SettingPages"] = define.SettingPages
-	m["BookmarksURI"] = define.RegularPages.Bookmarks.Path
-	m["ApplicationsURI"] = define.RegularPages.Applications.Path
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["AppsTitle"] = resolveAppsTitle(options, locale)
-	m["FavoritesTitle"] = resolveFavoritesTitle(options, locale)
-	m["BookmarksTitle"] = resolveBookmarksTitle(options, locale)
-	m["Bookmarks"] = bookmarkModules.Bookmarks
-	m["Favorites"] = bookmarkModules.Favorites
-	m["HasFavorites"] = bookmarkModules.HasFavorites
-	m["BookmarksHaveDescriptions"] = bookmarkModules.BookmarksHaveDescriptions
-	m["FavoritesHaveDescriptions"] = bookmarkModules.FavoritesHaveDescriptions
-	m["HasBookmarkDescriptions"] = hasBookmarkDescriptions
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	footer.BindTemplateData(m, options.Footer)
-	m["OptionOpenBookmarkNewTab"] = options.OpenBookmarkNewTab
-	m["OptionShowBookmarks"] = options.ShowBookmarks
-	m["OptionHideSettingsButton"] = options.HideSettingsButton
-	m["OptionHideHelpButton"] = options.HideHelpButton
-	m["OptionHideWarningsButton"] = options.HideWarningsButton
-	m["BodyClassName"] = template.HTMLAttr(bodyClassName)
-	m["BackgroundAssets"] = assets
-	m["HasBackgroundAssets"] = assets.Enabled
-	m["BackgroundHTML"] = renderBackgroundHTML(assets)
-	m["CustomHomeStyle"] = customHomeStyle(options, assets)
-	m["RenderWarnings"] = renderWarnings
-	m["HasRenderWarnings"] = len(renderWarnings) > 0
-	m["InlineHomeDialogScript"] = inlineHomeDialogScript(hasDialog)
-	m["ScriptNonce"] = scriptNonce
-	m["CustomScripts"] = renderCustomScripts(options.CustomScripts, scriptNonce)
-	m["InlineBackgroundLoaderScript"] = template.JS(_inlineBackgroundLoaderScript)
-	m["InlineSiteIconRefreshScript"] = inlineSiteIconRefreshScript(options)
-	m["InlineBookmarkTooltipScript"] = inlineBookmarkTooltipScript(hasBookmarkDescriptions)
-	bindSEOData(m, options, c.Request(), seo.PageBookmarks, bookmarkModules.items, false)
-	bindLocalNetwork(m, options, c.Request(), hasNetworkLinks)
-	return templates.Render(c, http.StatusOK, "home.html", m)
-}
-
-func pageApplication(c *echo.Context) error {
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareHomeOptionsForRender(options)
-	locale := options.Locale
-	requestURL := fn.ParseRequestURLTo(c.Request())
-	assets, renderWarnings := resolveHomeAssetsForRender(options, renderWarnings)
-	pageStyle, styleWarning, err := pageAppearance(options, assets)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	canViewPrivate := canViewPrivateItems(c)
-	var applications applicationProjection
-	if options.ShowApps {
-		applications, err = generateApplicationProjectionWithLocalAndURLErr("", &options, fn.RequestLooksLocalNetwork(c.Request()), &requestURL, canViewPrivate)
-		if err != nil {
-			return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-		}
-	}
-	renderWarnings = appendConfiguredIconWarningsForItems(locale, options.IconMode, options.ShowApps, applications.items, false, nil, renderWarnings)
-	hasNetworkLinks := hasLocalNetworkLinks(applications.items)
-	hasDialog := homeDialogsEnabled(options, renderWarnings, applications.HasDirectories)
-	scriptNonce, err := maybeMakeScriptNonce(hasNetworkLinks || assets.Enabled || hasAsyncSiteIconRefresh(options) || hasDialog || hasCustomScripts(options))
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	setCSPHeader(c, scriptNonce, hasCustomScripts(options))
-	bodyClassName := getBodyClassName(options)
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["DebugMode"] = currentHomeRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["BookmarksURI"] = define.RegularPages.Bookmarks.Path
-	m["ApplicationsURI"] = define.RegularPages.Applications.Path
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["AppsTitle"] = resolveAppsTitle(options, locale)
-	m["BookmarksTitle"] = resolveBookmarksTitle(options, locale)
-	m["Applications"] = applications.HTML
-	m["ApplicationSubdirectoryModals"] = applications.Modals
-	m["HasApplicationSubdirectories"] = applications.HasDirectories
-	m["InlineHomeDialogScript"] = inlineHomeDialogScript(hasDialog)
-	m["PageName"] = i18n.T(locale, "page_apps")
-	m["SubPage"] = true
-	m["PageAppearance"] = pageStyle
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	footer.BindTemplateData(m, options.Footer)
-	m["OptionOpenAppNewTab"] = options.OpenAppNewTab
-	m["OptionShowApps"] = options.ShowApps
-	m["OptionHideSettingsButton"] = options.HideSettingsButton
-	m["OptionHideHelpButton"] = options.HideHelpButton
-	m["OptionHideWarningsButton"] = options.HideWarningsButton
-	m["BodyClassName"] = template.HTMLAttr(bodyClassName)
-	m["BackgroundAssets"] = assets
-	m["HasBackgroundAssets"] = assets.Enabled
-	m["BackgroundHTML"] = renderBackgroundHTML(assets)
-	m["CustomHomeStyle"] = customHomeStyle(options, assets)
-	m["RenderWarnings"] = renderWarnings
-	m["HasRenderWarnings"] = len(renderWarnings) > 0
-	m["ScriptNonce"] = scriptNonce
-	m["CustomScripts"] = renderCustomScripts(options.CustomScripts, scriptNonce)
-	m["InlineBackgroundLoaderScript"] = template.JS(_inlineBackgroundLoaderScript)
-	m["InlineSiteIconRefreshScript"] = inlineSiteIconRefreshScript(options)
-	bindSEOData(m, options, c.Request(), seo.PageApplications, applications.items, false)
-	bindLocalNetwork(m, options, c.Request(), hasNetworkLinks)
-	return templates.Render(c, http.StatusOK, "home.html", m)
-}
-
-func render(c *echo.Context, filter string) error {
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareHomeOptionsForRender(options)
-	if shouldUseExternalSearch(options) {
-		if _, err := buildSearchEngineURL(options, "example"); err != nil {
-			options.SearchMode = "bookmarks"
-			renderWarnings = append(renderWarnings, i18n.T(options.Locale, "search_engine_custom_template_fallback"))
-		}
-	}
-	requestURL := fn.ParseRequestURLTo(c.Request())
-	locale := options.Locale
-	hasKeyword := filter != ""
-	now := time.Now()
-	assets, renderWarnings := resolveHomeAssetsForRender(options, renderWarnings)
-	pageStyle, styleWarning, err := pageAppearance(options, assets)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	preferLocal := fn.RequestLooksLocalNetwork(c.Request())
-	canViewPrivate := canViewPrivateItems(c)
-	var applications applicationProjection
-	if options.ShowApps {
-		applications, err = generateApplicationProjectionWithLocalAndURLErr(filter, &options, preferLocal, &requestURL, canViewPrivate)
-		if err != nil {
-			return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-		}
-	}
-	bookmarkModules, err := generateBookmarkModules(filter, &options, preferLocal, &requestURL, canViewPrivate, options.ShowBookmarks, options.ShowFavorites)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	visibleBookmarkItems := bookmarkModules.items
-	showBookmarkWarnings := options.ShowBookmarks
-	if !showBookmarkWarnings && options.ShowFavorites {
-		visibleBookmarkItems = bookmarkModules.favoriteItems
-		showBookmarkWarnings = bookmarkModules.HasFavorites
-	}
-	renderWarnings = appendConfiguredIconWarningsForItems(locale, options.IconMode, options.ShowApps, applications.items, showBookmarkWarnings, visibleBookmarkItems, renderWarnings)
-	hasNetworkLinks := hasLocalNetworkLinks(applications.items, visibleBookmarkItems)
-	hasDialog := homeDialogsEnabled(options, renderWarnings, applications.HasDirectories)
-	scriptNonce, err := maybeMakeScriptNonce(hasNetworkLinks || options.ShowDateTime || assets.Enabled || hasAsyncSiteIconRefresh(options) || bookmarkModules.HasDescriptions || hasDialog || hasCustomScripts(options))
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	setCSPHeader(c, scriptNonce, hasCustomScripts(options))
-	bodyClassName := getBodyClassName(options)
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["PageName"] = "Home"
-	m["PageAppearance"] = pageStyle
-	m["SettingPages"] = define.SettingPages
-	m["DebugMode"] = currentHomeRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["HeroDate"] = now.Format(i18n.DateFormat(locale))
-	m["HeroTime"] = now.Format("15:04:05")
-	m["HeroDay"] = i18n.Weekday(locale, now.Weekday())
-	m["Greetings"] = getGreeting(options.Greetings, locale)
-	m["BookmarksURI"] = define.RegularPages.Bookmarks.Path
-	m["ApplicationsURI"] = define.RegularPages.Applications.Path
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["AppsTitle"] = resolveAppsTitle(options, locale)
-	m["FavoritesTitle"] = resolveFavoritesTitle(options, locale)
-	m["BookmarksTitle"] = resolveBookmarksTitle(options, locale)
-	m["Applications"] = applications.HTML
-	m["ApplicationSubdirectoryModals"] = applications.Modals
-	m["HasApplicationSubdirectories"] = applications.HasDirectories
-	m["InlineHomeDialogScript"] = inlineHomeDialogScript(hasDialog)
-	m["Bookmarks"] = bookmarkModules.Bookmarks
-	m["Favorites"] = bookmarkModules.Favorites
-	m["HasFavorites"] = bookmarkModules.HasFavorites
-	m["BookmarksHaveDescriptions"] = bookmarkModules.BookmarksHaveDescriptions
-	m["FavoritesHaveDescriptions"] = bookmarkModules.FavoritesHaveDescriptions
-	m["HasBookmarkDescriptions"] = bookmarkModules.HasDescriptions
-	m["SearchKeyword"] = buildSearchPlaceholder(options, locale)
-	m["SearchHintLabel"] = buildSearchHintLabel(options, locale)
-	m["SearchValue"] = filter
-	if hasKeyword {
-		m["SearchResultLabel"] = i18n.Tf(locale, "search_result", filter)
-		m["SearchNoResults"] = len(applications.items) == 0 && len(visibleBookmarkItems) == 0
-	}
-	m["SearchMaxLength"] = searchQueryMaxRunes
-	m["SearchFormTarget"] = buildSearchFormTarget(options)
-	m["SearchFormRel"] = buildSearchFormRel(options)
-	m["HasKeyword"] = hasKeyword
-	m["ShowSearchComponent"] = options.ShowSearchComponent
-	m["DisabledSearchAutoFocus"] = options.DisabledSearchAutoFocus
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	footer.BindTemplateData(m, options.Footer)
-	m["OptionOpenAppNewTab"] = options.OpenAppNewTab
-	m["OptionOpenBookmarkNewTab"] = options.OpenBookmarkNewTab
-	m["OptionShowTitle"] = options.ShowTitle
-	m["OptionShowDateTime"] = options.ShowDateTime
-	m["OptionShowApps"] = options.ShowApps && (!hasKeyword || len(applications.items) > 0)
-	m["OptionShowFavorites"] = options.ShowFavorites && bookmarkModules.HasFavorites
-	m["OptionShowBookmarks"] = options.ShowBookmarks && (!hasKeyword || len(bookmarkModules.items) > 0)
-	m["OptionHideSettingsButton"] = options.HideSettingsButton
-	m["OptionHideHelpButton"] = options.HideHelpButton
-	m["OptionHideWarningsButton"] = options.HideWarningsButton
-	m["BodyClassName"] = template.HTMLAttr(bodyClassName)
-	m["BackgroundAssets"] = assets
-	m["HasBackgroundAssets"] = assets.Enabled
-	m["BackgroundHTML"] = renderBackgroundHTML(assets)
-	m["CustomHomeStyle"] = customHomeStyle(options, assets)
-	m["RenderWarnings"] = renderWarnings
-	m["HasRenderWarnings"] = len(renderWarnings) > 0
-	m["ScriptNonce"] = scriptNonce
-	m["CustomScripts"] = renderCustomScripts(options.CustomScripts, scriptNonce)
-	m["InlineClockScript"] = template.JS(_inlineClockScript)
-	m["InlineBackgroundLoaderScript"] = template.JS(_inlineBackgroundLoaderScript)
-	m["InlineSiteIconRefreshScript"] = inlineSiteIconRefreshScript(options)
-	m["InlineBookmarkTooltipScript"] = inlineBookmarkTooltipScript(bookmarkModules.HasDescriptions)
-	// A search result page is a thin duplicate of the home page: keep it out of
-	// the index so crawlers do not treat ?q-style permutations as content.
-	bindSEOData(m, options, c.Request(), seo.PageHome, homeSEOItems(applications.items, visibleBookmarkItems), hasKeyword)
-	bindLocalNetwork(m, options, c.Request(), hasNetworkLinks)
-	return templates.Render(c, http.StatusOK, "home.html", m)
-}
-
-// homeSEOItems merges the app and bookmark lists shown on the home page into one
-// curated list for structured data. The rendering order matches the page.
-func homeSEOItems(appItems, bookmarkItems []model.Bookmark) []model.Bookmark {
-	merged := make([]model.Bookmark, 0, min(len(appItems)+len(bookmarkItems), seoItemLimit))
-	for _, group := range [][]model.Bookmark{appItems, bookmarkItems} {
-		for _, item := range group {
-			if len(merged) >= seoItemLimit {
-				return merged
-			}
-			merged = append(merged, item)
-		}
-	}
-	return merged
-}
-
 func shouldUseExternalSearch(options model.Application) bool {
 	return strings.EqualFold(strings.TrimSpace(options.SearchMode), "engine")
 }
 
-// seoItemLimit caps how many entries are mirrored into structured data and the
-// page's ItemList. A start page can list hundreds of bookmarks; keeping the
-// markup bounded protects the rendered HTML size and keeps the JSON-LD a
-// curatable summary rather than a full dump.
-const seoItemLimit = 60
-
-// bindSEOData resolves the SEO head block for a rendered page and merges it into
-// the template map. Every page goes through here so titles, canonical URLs,
-// robots directives and structured data stay consistent.
-func bindSEOData(m map[string]any, options model.Application, request *http.Request, kind seo.PageKind, items []model.Bookmark, noIndex bool) {
-	input := seo.PageOptions(options, request, kind)
-	input.NoIndex = noIndex
-	input.Items = seoLinks(items)
-	seo.BuildTemplateData(m, input)
-}
-
-// seoLinks converts visible bookmark entries into structured-data links.
-func seoLinks(items []model.Bookmark) []seo.Link {
-	links := make([]seo.Link, 0, min(len(items), seoItemLimit))
-	for _, item := range items {
-		if len(links) >= seoItemLimit {
-			break
+// The home page considers the first 60 displayed items across both sections.
+// Dedicated pages include up to 60 public items, skipping private entries.
+func seoLinks(kind seo.PageKind, apps, bookmarks []model.Bookmark) []seo.Link {
+	const limit = 60
+	links := make([]seo.Link, 0, min(len(apps)+len(bookmarks), limit))
+	remaining := limit
+	for _, group := range [][]model.Bookmark{apps, bookmarks} {
+		for _, item := range group {
+			if remaining == 0 {
+				return links
+			}
+			if !item.Private {
+				links = append(links, seo.Link{Name: item.Name, URL: item.URL, Description: item.Desc})
+			}
+			if kind == seo.PageHome || !item.Private {
+				remaining--
+			}
 		}
-		if item.Private {
-			continue
-		}
-		links = append(links, seo.Link{Name: item.Name, URL: item.URL, Description: item.Desc})
 	}
 	return links
 }
@@ -1047,26 +719,6 @@ func searchEngineTemplate(options model.Application) string {
 	}
 }
 
-func buildSearchFormTarget(options model.Application) string {
-	if !shouldUseExternalSearch(options) {
-		return ""
-	}
-	if strings.EqualFold(strings.TrimSpace(options.SearchEngineOpenMode), "new-tab") {
-		return "_blank"
-	}
-	return ""
-}
-
-func buildSearchFormRel(options model.Application) string {
-	if !shouldUseExternalSearch(options) {
-		return ""
-	}
-	if strings.EqualFold(strings.TrimSpace(options.SearchEngineOpenMode), "new-tab") {
-		return "noopener noreferrer"
-	}
-	return ""
-}
-
 func searchEngineLabelKey(options model.Application) string {
 	if strings.EqualFold(strings.TrimSpace(options.SearchEngineOpenMode), "new-tab") {
 		return "search_engine_label_new_tab"
@@ -1085,25 +737,11 @@ func getBodyClassName(options model.Application) string {
 	return bodyClassName
 }
 
-func resolveAppsTitle(options model.Application, locale string) string {
-	if strings.TrimSpace(options.AppsTitle) != "" {
-		return options.AppsTitle
-	}
-	return i18n.T(locale, "apps")
-}
-
-func resolveFavoritesTitle(options model.Application, locale string) string {
-	if title := strings.TrimSpace(options.FavoritesTitle); title != "" {
+func sectionTitle(title, locale, key string) string {
+	if strings.TrimSpace(title) != "" {
 		return title
 	}
-	return i18n.T(locale, "favorites")
-}
-
-func resolveBookmarksTitle(options model.Application, locale string) string {
-	if strings.TrimSpace(options.BookmarksTitle) != "" {
-		return options.BookmarksTitle
-	}
-	return i18n.T(locale, "bookmarks")
+	return i18n.T(locale, key)
 }
 
 func getCSPValue(scriptNonce string) string {
@@ -1120,9 +758,8 @@ func maybeMakeScriptNonce(enabled bool) (string, error) {
 	buf := make([]byte, 16)
 	if _, err := cryptoRandRead(buf); err != nil {
 		return "", fmt.Errorf("generate script nonce failed: %w", err)
-	} else {
-		return base64.RawStdEncoding.EncodeToString(buf), nil
 	}
+	return base64.RawStdEncoding.EncodeToString(buf), nil
 }
 
 func inlineSiteIconRefreshScript(options model.Application) template.JS {

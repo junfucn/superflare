@@ -9,6 +9,7 @@ import (
 
 	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/netutil"
+	"github.com/junfuchang/superflare/internal/testutil"
 )
 
 func testOptions(locale string) model.Application {
@@ -193,7 +194,7 @@ func TestBuildJSONLDIsValidJSON(t *testing.T) {
 }
 
 func TestBuildSitemapXML(t *testing.T) {
-	SetRuntimeFlags(model.Flags{Visibility: "DEFAULT"})
+	testutil.UseRuntimeFlags(t, model.Flags{Visibility: "DEFAULT"})
 	body, err := BuildSitemapXML(testOptions("zh"), "https://flare.example.com")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -214,8 +215,7 @@ func TestBuildSitemapXML(t *testing.T) {
 }
 
 func TestBuildSitemapXMLPrivateInstanceHidesProtectedPages(t *testing.T) {
-	SetRuntimeFlags(model.Flags{Visibility: "PRIVATE"})
-	t.Cleanup(func() { SetRuntimeFlags(model.Flags{Visibility: "DEFAULT"}) })
+	testutil.UseRuntimeFlags(t, model.Flags{Visibility: "PRIVATE"})
 
 	body, err := BuildSitemapXML(testOptions("zh"), "https://flare.example.com")
 	if err != nil {
@@ -232,7 +232,7 @@ func TestBuildSitemapXMLPrivateInstanceHidesProtectedPages(t *testing.T) {
 }
 
 func TestBuildRobotsTxtPublicInstance(t *testing.T) {
-	SetRuntimeFlags(model.Flags{Visibility: "DEFAULT"})
+	testutil.UseRuntimeFlags(t, model.Flags{Visibility: "DEFAULT"})
 	body := BuildRobotsTxt(testOptions("zh"), "https://flare.example.com")
 
 	for _, want := range []string{
@@ -250,8 +250,7 @@ func TestBuildRobotsTxtPublicInstance(t *testing.T) {
 }
 
 func TestBuildRobotsTxtPrivateInstanceBlocksEverything(t *testing.T) {
-	SetRuntimeFlags(model.Flags{Visibility: "PRIVATE"})
-	t.Cleanup(func() { SetRuntimeFlags(model.Flags{Visibility: "DEFAULT"}) })
+	testutil.UseRuntimeFlags(t, model.Flags{Visibility: "PRIVATE"})
 
 	body := BuildRobotsTxt(testOptions("zh"), "https://flare.example.com")
 	if !strings.Contains(body, "Disallow: /") {
@@ -263,7 +262,7 @@ func TestBuildRobotsTxtPrivateInstanceBlocksEverything(t *testing.T) {
 }
 
 func TestBuildRobotsTxtNoIndexOption(t *testing.T) {
-	SetRuntimeFlags(model.Flags{Visibility: "DEFAULT"})
+	testutil.UseRuntimeFlags(t, model.Flags{Visibility: "DEFAULT"})
 	options := testOptions("zh")
 	options.SEONoIndex = true
 
@@ -274,7 +273,7 @@ func TestBuildRobotsTxtNoIndexOption(t *testing.T) {
 }
 
 func TestBuildLLMsTxtListsPublicPages(t *testing.T) {
-	SetRuntimeFlags(model.Flags{Visibility: "DEFAULT"})
+	testutil.UseRuntimeFlags(t, model.Flags{Visibility: "DEFAULT"})
 	body := BuildLLMsTxt(testOptions("zh"), "https://flare.example.com")
 
 	for _, want := range []string{
@@ -296,8 +295,7 @@ func TestBuildLLMsTxtListsPublicPages(t *testing.T) {
 }
 
 func TestBuildLLMsTxtPrivateInstanceHidesProtectedPages(t *testing.T) {
-	SetRuntimeFlags(model.Flags{Visibility: "PRIVATE"})
-	t.Cleanup(func() { SetRuntimeFlags(model.Flags{Visibility: "DEFAULT"}) })
+	testutil.UseRuntimeFlags(t, model.Flags{Visibility: "PRIVATE"})
 
 	body := BuildLLMsTxt(testOptions("zh"), "https://flare.example.com")
 	for _, unwanted := range []string{"/applications", "/bookmarks"} {

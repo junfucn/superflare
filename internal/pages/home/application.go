@@ -22,97 +22,53 @@ type applicationProjection struct {
 }
 
 type applicationDirectory struct {
-	Name        string
-	Items       []model.Bookmark
-	SourceIndex int
+	Name  string
+	Items []*model.Bookmark
 }
 
 func GenerateApplicationsTemplateErr(filter string, options *model.Application) (template.HTML, error) {
-	return GenerateApplicationsTemplateWithLocalAndURLErr(filter, options, false, nil)
-}
-
-func GenerateApplicationsTemplateWithLocalErr(filter string, options *model.Application, preferLocal bool) (template.HTML, error) {
-	return GenerateApplicationsTemplateWithLocalAndURLErr(filter, options, preferLocal, nil)
-}
-
-func GenerateApplicationsTemplateWithLocalAndURLErr(filter string, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) (template.HTML, error) {
-	return generateApplicationsTemplateWithLocalAndURLErr(filter, options, preferLocal, requestURL, true)
-}
-
-func generateApplicationsTemplateWithLocalAndURLErr(filter string, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL, canViewPrivate bool) (template.HTML, error) {
-	projection, err := generateApplicationProjectionWithLocalAndURLErr(filter, options, preferLocal, requestURL, canViewPrivate)
-	return projection.HTML, err
-}
-
-func generateApplicationProjectionWithLocalAndURLErr(filter string, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL, canViewPrivate bool) (applicationProjection, error) {
 	if options == nil {
 		options = &model.Application{}
 	}
-	appsData, err := loadFavoriteBookmarks()
+	projection, err := generateApplications(filter, options, nil, true)
+	return projection.HTML, err
+}
+
+func generateApplications(filter string, options *model.Application, requestURL *fn.DynamicURL, canViewPrivate bool) (applicationProjection, error) {
+	data, err := loadFavoriteBookmarks()
 	if err != nil {
 		return applicationProjection{}, err
 	}
-	b := pool.GetBuffer()
-	defer pool.PutBuffer(b)
-
-	filterLower := strings.ToLower(filter)
-	apps := make([]model.Bookmark, 0, len(appsData.Items))
-	for _, app := range appsData.Items {
-		if !bookmarkVisible(app, canViewPrivate) {
-			continue
-		}
-		app.URL = fn.ParseDynamicUrlWith(app.URL, requestURL)
-		app.LocalURL = fn.ParseDynamicUrlWith(app.LocalURL, requestURL)
-		if filter != "" &&
-			!strings.Contains(strings.ToLower(app.Name), filterLower) &&
-			!strings.Contains(strings.ToLower(app.URL), filterLower) &&
-			!strings.Contains(strings.ToLower(app.LocalURL), filterLower) &&
-			!strings.Contains(strings.ToLower(app.Desc), filterLower) &&
-			!strings.Contains(strings.ToLower(app.Subdir), filterLower) {
-			continue
-		}
-		apps = append(apps, app)
-	}
-
-	directories := make([]applicationDirectory, 0)
+	apps := visibleItems(data.Items, filter, requestURL, canViewPrivate, false)
+	var directories []applicationDirectory
 	directoryIndexes := make(map[string]int)
-	ungrouped := make([]model.Bookmark, 0, len(apps))
-	for sourceIndex, app := range apps {
-		subdir := strings.TrimSpace(app.Subdir)
+	for i := range apps {
+		subdir := strings.TrimSpace(apps[i].Subdir)
 		if subdir == "" {
-			ungrouped = append(ungrouped, app)
 			continue
 		}
-
 		index, ok := directoryIndexes[subdir]
 		if !ok {
 			index = len(directories)
 			directoryIndexes[subdir] = index
-			directories = append(directories, applicationDirectory{Name: subdir, SourceIndex: sourceIndex})
+			directories = append(directories, applicationDirectory{Name: subdir})
 		}
-		directories[index].Items = append(directories[index].Items, app)
+		directories[index].Items = append(directories[index].Items, &apps[i])
 	}
+	sort.Slice(directories, func(i, j int) bool { return nameLess(directories[i].Name, directories[j].Name) })
 
-	sort.SliceStable(directories, func(i, j int) bool {
-		left := strings.ToLower(strings.TrimSpace(directories[i].Name))
-		right := strings.ToLower(strings.TrimSpace(directories[j].Name))
-		if left != right {
-			return left < right
-		}
-		if directories[i].Name != directories[j].Name {
-			return directories[i].Name < directories[j].Name
-		}
-		return directories[i].SourceIndex < directories[j].SourceIndex
-	})
-
+	b := pool.GetBuffer()
+	defer pool.PutBuffer(b)
 	modals := pool.GetBuffer()
 	defer pool.PutBuffer(modals)
 	for index, directory := range directories {
 		renderApplicationDirectory(b, directory, index)
-		renderApplicationDirectoryModal(modals, directory, index, options, preferLocal, requestURL)
+		renderApplicationDirectoryModal(modals, directory, index, options, requestURL)
 	}
-	for _, app := range ungrouped {
-		renderApplicationItem(b, app, options, preferLocal, requestURL)
+	for _, app := range apps {
+		if strings.TrimSpace(app.Subdir) == "" {
+			renderApplicationItem(b, app, options, requestURL)
+		}
 	}
 
 	return applicationProjection{
@@ -143,7 +99,7 @@ func renderApplicationDirectory(b *bytes.Buffer, directory applicationDirectory,
 	b.WriteString(`</p></div></a></div>`)
 }
 
-func renderApplicationDirectoryModal(b *bytes.Buffer, directory applicationDirectory, index int, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) {
+func renderApplicationDirectoryModal(b *bytes.Buffer, directory applicationDirectory, index int, options *model.Application, requestURL *fn.DynamicURL) {
 	indexString := strconv.Itoa(index)
 	modalID := template.HTMLEscapeString("application-subdir-modal-" + indexString)
 	titleID := template.HTMLEscapeString("application-subdir-title-" + indexString)
@@ -162,31 +118,34 @@ func renderApplicationDirectoryModal(b *bytes.Buffer, directory applicationDirec
 	b.WriteString(closeLabel)
 	b.WriteString(`">&times;</a></div><div class="application-subdirectory-content apps-surface clearfix">`)
 	for _, app := range directory.Items {
-		renderApplicationItem(b, app, options, preferLocal, requestURL)
+		renderApplicationItem(b, *app, options, requestURL)
 	}
 	b.WriteString(`</div></div></div>`)
 }
 
-func renderApplicationItem(b *bytes.Buffer, app model.Bookmark, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) {
+func renderApplicationItem(b *bytes.Buffer, app model.Bookmark, options *model.Application, requestURL *fn.DynamicURL) {
+	icon := renderBookmarkIcon(app.Icon, app.URL, options.IconMode)
+	writeApplicationCard(b, app, icon, options, requestURL)
+}
+
+func writeApplicationCard(b *bytes.Buffer, app model.Bookmark, icon string, options *model.Application, requestURL *fn.DynamicURL) {
 	desc := app.Desc
 	if desc == "" {
 		desc = app.URL
 	}
-	templateIcon := renderBookmarkIcon(app.Icon, app.URL, options.IconMode)
-	hasIcon := strings.TrimSpace(templateIcon) != ""
 	escapedID := template.HTMLEscapeString(app.Icon)
 	escapedName := template.HTMLEscapeString(app.Name)
 	escapedDesc := template.HTMLEscapeString(desc)
 	b.WriteString(`<div class="app-container" data-id="`)
 	b.WriteString(escapedID)
 	b.WriteString(`"><a`)
-	renderBookmarkLinkAttributes(b, app, options.OpenAppNewTab, options, preferLocal, requestURL)
+	renderBookmarkLinkAttributes(b, app, options.OpenAppNewTab, options, requestURL)
 	b.WriteString(` class="app-item" title="`)
 	b.WriteString(escapedName)
 	b.WriteString(`"`)
-	if hasIcon {
+	if icon != "" {
 		b.WriteString(`><div class="app-icon">`)
-		b.WriteString(templateIcon)
+		b.WriteString(icon)
 		b.WriteString(`</div><div class="app-text has-icon"><p class="app-title">`)
 	} else {
 		b.WriteString(`><div class="app-text"><p class="app-title">`)

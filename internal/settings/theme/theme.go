@@ -15,7 +15,6 @@ import (
 	"github.com/junfuchang/superflare/internal/auth"
 	"github.com/junfuchang/superflare/internal/background"
 	"github.com/junfuchang/superflare/internal/netutil"
-	"github.com/junfuchang/superflare/internal/pool"
 	settingsroot "github.com/junfuchang/superflare/internal/settings"
 	"github.com/junfuchang/superflare/internal/statuspage"
 )
@@ -314,67 +313,24 @@ func hasFormField(c *echo.Context, field string) bool {
 }
 
 func pageTheme(c *echo.Context) error {
-	themes := define.ThemePalettes
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareSettingsOptionsForRender(options)
-	locale := options.Locale
-	showLoginInfo := false
-	userName := ""
-	loginDate := ""
-	loginDisplay, err := auth.ResolveLoginDisplayStateForStrictView(c)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	showLoginInfo = loginDisplay.ShowLoginInfo
-	userName = loginDisplay.UserName
-	loginDate = loginDisplay.LoginDate
-	renderWarnings = auth.AppendSessionWarnings(c, locale, renderWarnings)
-	pageStyle, styleWarning, err := statuspage.RequireConfiguredBodyStyleForRender(locale, "settings")
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["DebugMode"] = settingsroot.CurrentRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["PageAppearance"] = pageStyle
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["PageName"] = "Theme"
-	m["SettingPages"] = define.SettingPages
-	m["ShowSettingsSidebar"] = true
-	m["ShowPortsSettings"] = !auth.IsLoginDisabled(c)
-	m["DisableLoginMode"] = auth.IsLoginDisabled(c)
-	m["Themes"] = themes
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	m["ShowLoginInfo"] = showLoginInfo
-	m["UserIsLogin"] = showLoginInfo
-	m["UserName"] = userName
-	m["LoginDate"] = loginDate
-	m["OptionTheme"] = options.Theme
-	if options.Theme == "custom" {
-		m["CustomThemeBackground"] = options.CustomThemeBackground
-		m["CustomThemePrimary"] = options.CustomThemePrimary
-		m["CustomThemeAccent"] = options.CustomThemeAccent
-	} else {
-		m["CustomThemeBackground"] = ""
-		m["CustomThemePrimary"] = ""
-		m["CustomThemeAccent"] = ""
-	}
-	m["OptionBackgroundImage"] = options.BackgroundImage
-	m["OptionBackgroundBlur"] = options.BackgroundBlur
-	m["OptionBackgroundOpacity"] = options.BackgroundOpacity
-	m["OptionGlassEffect"] = options.GlassEffect
-	m["OptionGlassIntensity"] = options.GlassIntensity
-	m["RenderWarnings"] = renderWarnings
-	return settingsroot.Render(c, http.StatusOK, m)
+	return settingsroot.Render(c, http.StatusOK, "Theme", func(page settingsroot.Page) error {
+		m, options := page.Data, page.Options
+		m["Themes"] = define.ThemePalettes
+		m["OptionTheme"] = options.Theme
+		if options.Theme == "custom" {
+			m["CustomThemeBackground"] = options.CustomThemeBackground
+			m["CustomThemePrimary"] = options.CustomThemePrimary
+			m["CustomThemeAccent"] = options.CustomThemeAccent
+		} else {
+			m["CustomThemeBackground"] = ""
+			m["CustomThemePrimary"] = ""
+			m["CustomThemeAccent"] = ""
+		}
+		m["OptionBackgroundImage"] = options.BackgroundImage
+		m["OptionBackgroundBlur"] = options.BackgroundBlur
+		m["OptionBackgroundOpacity"] = options.BackgroundOpacity
+		m["OptionGlassEffect"] = options.GlassEffect
+		m["OptionGlassIntensity"] = options.GlassIntensity
+		return nil
+	})
 }

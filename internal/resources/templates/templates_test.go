@@ -9,6 +9,7 @@ import (
 
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/model"
+	"github.com/junfuchang/superflare/internal/testutil"
 	"github.com/labstack/echo/v5"
 )
 
@@ -55,31 +56,10 @@ func copyTemplateDir(src string, dst string) error {
 	})
 }
 
-func saveTemplateRuntimeFlags() (templateRuntimeSnapshot, bool) {
-	templateRuntimeFlags.mu.RLock()
-	defer templateRuntimeFlags.mu.RUnlock()
-	return templateRuntimeFlags.cfg, templateRuntimeFlags.set
-}
-
-func restoreTemplateRuntimeFlags(cfg templateRuntimeSnapshot, set bool) {
-	templateRuntimeFlags.mu.Lock()
-	templateRuntimeFlags.cfg = cfg
-	templateRuntimeFlags.set = set
-	templateRuntimeFlags.mu.Unlock()
-}
-
 func TestRegisterRoutingUsesStoredRuntimeDebugModeAfterAppFlagsChange(t *testing.T) {
 	withTemplateDebugTestWorkingDir(t)
 
-	origFlags := define.AppFlags
-	origRuntime, origRuntimeSet := saveTemplateRuntimeFlags()
-	defer func() {
-		define.AppFlags = origFlags
-		restoreTemplateRuntimeFlags(origRuntime, origRuntimeSet)
-	}()
-
-	define.AppFlags = model.Flags{DebugMode: true}
-	templateRuntimeFlags.Store(templateRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{DebugMode: true})
 	define.AppFlags = model.Flags{DebugMode: false}
 
 	e := echo.New()

@@ -13,160 +13,130 @@ import (
 )
 
 type bookmarkModules struct {
-	Bookmarks                 template.HTML
-	Favorites                 template.HTML
-	HasFavorites              bool
-	HasDescriptions           bool
-	BookmarksHaveDescriptions bool
-	FavoritesHaveDescriptions bool
-	items                     []model.Bookmark
-	favoriteItems             []model.Bookmark
-}
-
-func bookmarkVisible(item model.Bookmark, canViewPrivate bool) bool {
-	return canViewPrivate || !item.Private
+	Bookmarks       template.HTML
+	Favorites       template.HTML
+	HasDescriptions bool
+	items           []model.Bookmark
 }
 
 func GenerateBookmarkTemplateErr(filter string, options *model.Application) (template.HTML, error) {
-	return GenerateBookmarkTemplateWithLocalAndURLErr(filter, options, false, nil)
-}
-
-func GenerateBookmarkTemplateWithLocalErr(filter string, options *model.Application, preferLocal bool) (template.HTML, error) {
-	return GenerateBookmarkTemplateWithLocalAndURLErr(filter, options, preferLocal, nil)
-}
-
-func GenerateBookmarkTemplateWithLocalAndURLErr(filter string, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) (template.HTML, error) {
-	modules, err := generateBookmarkModulesWithLocalAndURLErr(filter, options, preferLocal, requestURL, true)
+	var opts model.Application
+	if options != nil {
+		opts = *options
+	}
+	opts.ShowBookmarks, opts.ShowFavorites = true, false
+	modules, err := generateBookmarkModules(filter, &opts, nil, true)
 	return modules.Bookmarks, err
 }
 
-func generateBookmarkModulesWithLocalAndURLErr(filter string, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL, canViewPrivate bool) (bookmarkModules, error) {
-	return generateBookmarkModules(filter, options, preferLocal, requestURL, canViewPrivate, true, true)
+// Both data loaders return a private copy of Items. Reuse it for this request,
+// resolving placeholders only after checking visibility and before searching.
+func visibleItems(items []model.Bookmark, filter string, requestURL *fn.DynamicURL, canViewPrivate, favoritesOnly bool) []model.Bookmark {
+	filter = strings.ToLower(filter)
+	visible := items[:0]
+	for _, item := range items {
+		if item.Private && !canViewPrivate || favoritesOnly && !item.Favorite {
+			continue
+		}
+		item.URL = fn.ParseDynamicUrlWith(item.URL, requestURL)
+		item.LocalURL = fn.ParseDynamicUrlWith(item.LocalURL, requestURL)
+		if filter == "" || matchesFilter(item, filter) {
+			visible = append(visible, item)
+		}
+	}
+	return visible
 }
 
-func generateBookmarkModules(filter string, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL, canViewPrivate bool, showBookmarks bool, showFavorites bool) (bookmarkModules, error) {
-	if !showBookmarks && !showFavorites {
+func matchesFilter(item model.Bookmark, filter string) bool {
+	for _, field := range [...]string{item.Name, item.URL, item.LocalURL, item.Desc, item.Subdir} {
+		if strings.Contains(strings.ToLower(field), filter) {
+			return true
+		}
+	}
+	return false
+}
+
+func generateBookmarkModules(filter string, options *model.Application, requestURL *fn.DynamicURL, canViewPrivate bool) (bookmarkModules, error) {
+	if !options.ShowBookmarks && !options.ShowFavorites {
 		return bookmarkModules{}, nil
 	}
-	if options == nil {
-		options = &model.Application{}
-	}
-	bookmarksData, err := loadNormalBookmarks()
+	data, err := loadNormalBookmarks()
 	if err != nil {
 		return bookmarkModules{}, err
 	}
+	items := visibleItems(data.Items, filter, requestURL, canViewPrivate, !options.ShowBookmarks)
+	modules := bookmarkModules{items: items}
+	var favorites []model.Bookmark
+	if !options.ShowBookmarks {
+		favorites = items
+	}
+	for _, item := range items {
+		if options.ShowBookmarks && options.ShowFavorites && item.Favorite {
+			favorites = append(favorites, item)
+		}
+		modules.HasDescriptions = modules.HasDescriptions || strings.TrimSpace(item.Desc) != ""
+	}
+
 	b := pool.GetBuffer()
 	defer pool.PutBuffer(b)
-
-	filterLower := strings.ToLower(filter)
-	bookmarks := make([]model.Bookmark, 0, len(bookmarksData.Items))
-	favoriteCount := 0
-	bookmarksHaveDescriptions := false
-	favoritesHaveDescriptions := false
-	for _, bookmark := range bookmarksData.Items {
-		if !bookmarkVisible(bookmark, canViewPrivate) {
-			continue
+	if options.ShowBookmarks {
+		if len(data.Categories) == 0 {
+			renderFlatBookmarks(b, items, options, requestURL)
+		} else {
+			renderBookmarkGroups(b, data.Categories, items, filter != "", options, requestURL)
 		}
-		bookmark.URL = fn.ParseDynamicUrlWith(bookmark.URL, requestURL)
-		bookmark.LocalURL = fn.ParseDynamicUrlWith(bookmark.LocalURL, requestURL)
-		if filter != "" &&
-			!strings.Contains(strings.ToLower(bookmark.Name), filterLower) &&
-			!strings.Contains(strings.ToLower(bookmark.URL), filterLower) &&
-			!strings.Contains(strings.ToLower(bookmark.LocalURL), filterLower) &&
-			!strings.Contains(strings.ToLower(bookmark.Desc), filterLower) &&
-			!strings.Contains(strings.ToLower(bookmark.Subdir), filterLower) {
-			continue
-		}
-		bookmarks = append(bookmarks, bookmark)
-		hasDescription := strings.TrimSpace(bookmark.Desc) != ""
-		bookmarksHaveDescriptions = bookmarksHaveDescriptions || hasDescription
-		if bookmark.Favorite {
-			favoriteCount++
-			favoritesHaveDescriptions = favoritesHaveDescriptions || hasDescription
-		}
+		modules.Bookmarks = template.HTML(b.String())
 	}
-	var favorites []model.Bookmark
-	if favoriteCount > 0 {
-		favorites = make([]model.Bookmark, 0, favoriteCount)
-		for _, bookmark := range bookmarks {
-			if bookmark.Favorite {
-				favorites = append(favorites, bookmark)
-			}
-		}
+	if len(favorites) > 0 {
+		sort.SliceStable(favorites, func(i, j int) bool { return nameLess(favorites[i].Name, favorites[j].Name) })
+		b.Reset()
+		renderFlatBookmarks(b, favorites, options, requestURL)
+		modules.Favorites = template.HTML(b.String())
 	}
-	if showFavorites {
-		sort.SliceStable(favorites, func(i, j int) bool {
-			left := strings.ToLower(strings.TrimSpace(favorites[i].Name))
-			right := strings.ToLower(strings.TrimSpace(favorites[j].Name))
-			if left != right {
-				return left < right
-			}
-			return favorites[i].Name < favorites[j].Name
-		})
-	}
-
-	if showBookmarks && len(bookmarksData.Categories) > 0 {
-		// Partition once instead of scanning every bookmark for every category.
-		groups := make(map[string][]model.Bookmark, len(bookmarksData.Categories)+1)
-		for _, category := range bookmarksData.Categories {
-			groups[strings.TrimSpace(category.ID)] = nil
-		}
-		for _, bookmark := range bookmarks {
-			key := strings.TrimSpace(bookmark.Category)
-			if _, known := groups[key]; !known {
-				key = ""
-			}
-			groups[key] = append(groups[key], bookmark)
-		}
-		b.WriteString(`<div class="bookmark-groups">`)
-		for _, category := range bookmarksData.Categories {
-			renderBookmarksWithCategories(b, groups[strings.TrimSpace(category.ID)], category, filter != "", options, preferLocal, requestURL)
-		}
-		renderUngroupedBookmarks(b, groups[""], options, preferLocal, requestURL)
-		b.WriteString(`</div>`)
-	} else if showBookmarks {
-		b.WriteString(`<div class="bookmark-groups">`)
-		renderBookmarksWithoutCategories(b, bookmarks, options, preferLocal, requestURL)
-		b.WriteString(`</div>`)
-	}
-
-	var favoritesHTML template.HTML
-	if showFavorites && len(favorites) > 0 {
-		favoritesBuilder := pool.GetBuffer()
-		favoritesBuilder.WriteString(`<div class="bookmark-groups">`)
-		renderBookmarksWithoutCategories(favoritesBuilder, favorites, options, preferLocal, requestURL)
-		favoritesBuilder.WriteString(`</div>`)
-		favoritesHTML = template.HTML(favoritesBuilder.String())
-		pool.PutBuffer(favoritesBuilder)
-	}
-	hasDescriptions := (options.ShowBookmarks && bookmarksHaveDescriptions) ||
-		(options.ShowFavorites && len(favorites) > 0 && favoritesHaveDescriptions)
-
-	return bookmarkModules{
-		Bookmarks:                 template.HTML(b.String()),
-		Favorites:                 favoritesHTML,
-		HasFavorites:              len(favorites) > 0,
-		HasDescriptions:           hasDescriptions,
-		BookmarksHaveDescriptions: bookmarksHaveDescriptions,
-		FavoritesHaveDescriptions: favoritesHaveDescriptions,
-		items:                     bookmarks,
-		favoriteItems:             favorites,
-	}, nil
+	return modules, nil
 }
 
-func renderBookmarksWithoutCategories(b *bytes.Buffer, bookmarks []model.Bookmark, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) {
-	b.WriteString(`<div class="bookmark-group-container pull-left"><ul class="bookmark-list">`)
-	for _, bookmark := range bookmarks {
-		renderBookmarkItem(b, bookmark, options, preferLocal, requestURL)
+func nameLess(left, right string) bool {
+	a, b := strings.ToLower(strings.TrimSpace(left)), strings.ToLower(strings.TrimSpace(right))
+	if a != b {
+		return a < b
 	}
-	b.WriteString(`</ul></div>`)
+	return left < right
 }
 
-func renderBookmarksWithCategories(b *bytes.Buffer, bookmarks []model.Bookmark, category model.Category, expandSubdirs bool, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) {
+func renderFlatBookmarks(b *bytes.Buffer, items []model.Bookmark, options *model.Application, requestURL *fn.DynamicURL) {
+	b.WriteString(`<div class="bookmark-groups"><div class="bookmark-group-container"><ul class="bookmark-list">`)
+	for _, item := range items {
+		renderBookmarkItem(b, item, options, requestURL)
+	}
+	b.WriteString(`</ul></div></div>`)
+}
+
+func renderBookmarkGroups(b *bytes.Buffer, categories []model.Category, items []model.Bookmark, expandSubdirs bool, options *model.Application, requestURL *fn.DynamicURL) {
+	b.WriteString(`<div class="bookmark-groups">`)
+	groups := make(map[string][]*model.Bookmark, len(categories)+1)
+	for _, category := range categories {
+		groups[strings.TrimSpace(category.ID)] = nil
+	}
+	for i := range items {
+		key := strings.TrimSpace(items[i].Category)
+		if _, known := groups[key]; !known {
+			key = ""
+		}
+		groups[key] = append(groups[key], &items[i])
+	}
+	for _, category := range categories {
+		renderBookmarksWithCategories(b, groups[strings.TrimSpace(category.ID)], category, expandSubdirs, options, requestURL)
+	}
+	renderUngroupedBookmarks(b, groups[""], options, requestURL)
+	b.WriteString(`</div>`)
+}
+
+func renderBookmarksWithCategories(b *bytes.Buffer, bookmarks []*model.Bookmark, category model.Category, expandSubdirs bool, options *model.Application, requestURL *fn.DynamicURL) {
 	if len(bookmarks) == 0 {
 		return
 	}
-	subdirs := make(map[string][]model.Bookmark)
+	subdirs := make(map[string][]*model.Bookmark)
 	subdirOrder := make([]string, 0)
 	for _, bookmark := range bookmarks {
 		if bookmark.Subdir != "" {
@@ -176,7 +146,7 @@ func renderBookmarksWithCategories(b *bytes.Buffer, bookmarks []model.Bookmark, 
 			subdirs[bookmark.Subdir] = append(subdirs[bookmark.Subdir], bookmark)
 		}
 	}
-	b.WriteString(`<div class="bookmark-group-container pull-left"><h3 class="bookmark-group-title">`)
+	b.WriteString(`<div class="bookmark-group-container"><h3 class="bookmark-group-title">`)
 	b.WriteString(template.HTMLEscapeString(category.Name))
 	b.WriteString(`</h3>`)
 	if len(subdirOrder) > 0 {
@@ -195,7 +165,7 @@ func renderBookmarksWithCategories(b *bytes.Buffer, bookmarks []model.Bookmark, 
 			b.WriteString(template.HTMLEscapeString(id))
 			b.WriteString(`">`)
 			for _, bookmark := range subdirs[subdir] {
-				renderBookmarkItem(b, bookmark, options, preferLocal, requestURL)
+				renderBookmarkItem(b, *bookmark, options, requestURL)
 			}
 			b.WriteString(`</ul></details>`)
 		}
@@ -204,21 +174,21 @@ func renderBookmarksWithCategories(b *bytes.Buffer, bookmarks []model.Bookmark, 
 	b.WriteString(`<ul class="bookmark-list">`)
 	for _, bookmark := range bookmarks {
 		if bookmark.Subdir == "" {
-			renderBookmarkItem(b, bookmark, options, preferLocal, requestURL)
+			renderBookmarkItem(b, *bookmark, options, requestURL)
 		}
 	}
 	b.WriteString(`</ul></div>`)
 }
 
-func renderUngroupedBookmarks(b *bytes.Buffer, bookmarks []model.Bookmark, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) {
+func renderUngroupedBookmarks(b *bytes.Buffer, bookmarks []*model.Bookmark, options *model.Application, requestURL *fn.DynamicURL) {
 	if len(bookmarks) == 0 {
 		return
 	}
-	b.WriteString(`<div class="bookmark-group-container pull-left"><h3 class="bookmark-group-title">`)
+	b.WriteString(`<div class="bookmark-group-container"><h3 class="bookmark-group-title">`)
 	b.WriteString(template.HTMLEscapeString(localeUngroupedTitle(options.Locale)))
 	b.WriteString(`</h3><ul class="bookmark-list">`)
 	for _, bookmark := range bookmarks {
-		renderBookmarkItem(b, bookmark, options, preferLocal, requestURL)
+		renderBookmarkItem(b, *bookmark, options, requestURL)
 	}
 	b.WriteString(`</ul></div>`)
 }
@@ -230,11 +200,11 @@ func localeUngroupedTitle(locale string) string {
 	return "未分类"
 }
 
-func renderBookmarkItem(b *bytes.Buffer, bookmark model.Bookmark, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) {
+func renderBookmarkItem(b *bytes.Buffer, bookmark model.Bookmark, options *model.Application, requestURL *fn.DynamicURL) {
 	templateIcon := renderBookmarkIcon(bookmark.Icon, bookmark.URL, options.IconMode)
 	b.WriteString(`<li>`)
 	b.WriteString(`<a`)
-	renderBookmarkLinkAttributes(b, bookmark, options.OpenBookmarkNewTab, options, preferLocal, requestURL)
+	renderBookmarkLinkAttributes(b, bookmark, options.OpenBookmarkNewTab, options, requestURL)
 	b.WriteString(` class="bookmark"`)
 	if description := strings.TrimSpace(bookmark.Desc); description != "" {
 		b.WriteString(` data-bookmark-description="`)

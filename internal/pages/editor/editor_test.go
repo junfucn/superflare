@@ -24,6 +24,7 @@ import (
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/auth"
+	"github.com/junfuchang/superflare/internal/testutil"
 )
 
 type stubReadCloser struct {
@@ -951,15 +952,7 @@ func TestRegisterAssetRouting_ExposesRuntimeAsset(t *testing.T) {
 }
 
 func TestRegisterAssetRoutingKeepsStoredDebugModeAfterAppFlagsChange(t *testing.T) {
-	origFlags := define.AppFlags
-	origRuntime, origRuntimeSet := saveEditorRuntimeFlags()
-	defer func() {
-		define.AppFlags = origFlags
-		restoreEditorRuntimeFlags(origRuntime, origRuntimeSet)
-	}()
-
-	define.AppFlags = model.Flags{DebugMode: true}
-	editorRuntimeFlags.Store(editorRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{DebugMode: true})
 
 	e := echo.New()
 	RegisterAssetRouting(e)
@@ -2058,17 +2051,4 @@ func TestRefreshRequestLoginRuntimeUpdatesCurrentRouterSnapshot(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d", rec.Code)
 	}
-}
-
-func saveEditorRuntimeFlags() (editorRuntimeSnapshot, bool) {
-	editorRuntimeFlags.mu.RLock()
-	defer editorRuntimeFlags.mu.RUnlock()
-	return editorRuntimeFlags.cfg, editorRuntimeFlags.set
-}
-
-func restoreEditorRuntimeFlags(cfg editorRuntimeSnapshot, set bool) {
-	editorRuntimeFlags.mu.Lock()
-	editorRuntimeFlags.cfg = cfg
-	editorRuntimeFlags.set = set
-	editorRuntimeFlags.mu.Unlock()
 }

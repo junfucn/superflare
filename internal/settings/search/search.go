@@ -11,8 +11,6 @@ import (
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/validation"
 	"github.com/junfuchang/superflare/internal/auth"
-	"github.com/junfuchang/superflare/internal/footer"
-	"github.com/junfuchang/superflare/internal/pool"
 	settingsroot "github.com/junfuchang/superflare/internal/settings"
 	"github.com/junfuchang/superflare/internal/statuspage"
 )
@@ -50,72 +48,29 @@ func pageSearch(c *echo.Context) error {
 }
 
 func renderSearchSettings(c *echo.Context, code int, submitted *searchForm) error {
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareSettingsOptionsForRender(options)
-	if submitted != nil {
-		options.ShowSearchComponent = submitted.ShowSearchComponent
-		options.DisabledSearchAutoFocus = submitted.DisabledSearchAutoFocus
-		options.SearchMode = submitted.SearchMode
-		options.SearchEngine = submitted.SearchEngine
-		options.SearchEngineOpenMode = submitted.SearchEngineOpenMode
-		options.SearchEngineCustomTemplate = submitted.SearchEngineCustomTemplate
-	}
-	templateInvalid := false
-	if strings.EqualFold(strings.TrimSpace(options.SearchMode), "engine") &&
-		strings.EqualFold(strings.TrimSpace(options.SearchEngine), "custom") {
-		_, err := validation.BuildSearchURL(options.SearchEngineCustomTemplate, "example")
-		templateInvalid = err != nil
-	}
-	locale := options.Locale
-	showLoginInfo := false
-	userName := ""
-	loginDate := ""
-	loginDisplay, err := auth.ResolveLoginDisplayStateForStrictView(c)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	showLoginInfo = loginDisplay.ShowLoginInfo
-	userName = loginDisplay.UserName
-	loginDate = loginDisplay.LoginDate
-	renderWarnings = auth.AppendSessionWarnings(c, locale, renderWarnings)
-	pageStyle, styleWarning, err := statuspage.RequireConfiguredBodyStyleForRender(locale, "settings")
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["Locale"] = locale
-	m["DebugMode"] = settingsroot.CurrentRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["PageName"] = "Search"
-	m["PageAppearance"] = pageStyle
-	m["SettingPages"] = define.SettingPages
-	m["ShowSettingsSidebar"] = true
-	m["ShowPortsSettings"] = !auth.IsLoginDisabled(c)
-	m["DisableLoginMode"] = auth.IsLoginDisabled(c)
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["ShowLoginInfo"] = showLoginInfo
-	m["UserIsLogin"] = showLoginInfo
-	m["UserName"] = userName
-	m["LoginDate"] = loginDate
-	m["ShowSearchComponent"] = options.ShowSearchComponent
-	m["DisabledSearchAutoFocus"] = options.DisabledSearchAutoFocus
-	m["SearchMode"] = options.SearchMode
-	m["SearchEngine"] = options.SearchEngine
-	m["SearchEngineOpenMode"] = options.SearchEngineOpenMode
-	m["SearchEngineCustomTemplate"] = options.SearchEngineCustomTemplate
-	m["SearchEngineCustomTemplateInvalid"] = templateInvalid
-	m["OptionTitle"] = options.Title
-	m["OptionSiteIcon"] = options.SiteIcon
-	m["RenderWarnings"] = renderWarnings
-	footer.BindTemplateData(m, options.Footer)
-	return settingsroot.Render(c, code, m)
+	return settingsroot.Render(c, code, "Search", func(page settingsroot.Page) error {
+		m, options := page.Data, page.Options
+		if submitted != nil {
+			options.ShowSearchComponent = submitted.ShowSearchComponent
+			options.DisabledSearchAutoFocus = submitted.DisabledSearchAutoFocus
+			options.SearchMode = submitted.SearchMode
+			options.SearchEngine = submitted.SearchEngine
+			options.SearchEngineOpenMode = submitted.SearchEngineOpenMode
+			options.SearchEngineCustomTemplate = submitted.SearchEngineCustomTemplate
+		}
+		templateInvalid := false
+		if strings.EqualFold(strings.TrimSpace(options.SearchMode), "engine") &&
+			strings.EqualFold(strings.TrimSpace(options.SearchEngine), "custom") {
+			_, err := validation.BuildSearchURL(options.SearchEngineCustomTemplate, "example")
+			templateInvalid = err != nil
+		}
+		m["ShowSearchComponent"] = options.ShowSearchComponent
+		m["DisabledSearchAutoFocus"] = options.DisabledSearchAutoFocus
+		m["SearchMode"] = options.SearchMode
+		m["SearchEngine"] = options.SearchEngine
+		m["SearchEngineOpenMode"] = options.SearchEngineOpenMode
+		m["SearchEngineCustomTemplate"] = options.SearchEngineCustomTemplate
+		m["SearchEngineCustomTemplateInvalid"] = templateInvalid
+		return nil
+	})
 }

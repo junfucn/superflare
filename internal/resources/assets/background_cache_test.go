@@ -11,15 +11,14 @@ import (
 
 	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/background"
+	"github.com/junfuchang/superflare/internal/testutil"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/require"
 )
 
 func TestUploadedBackgroundRefreshesAfterReplacement(t *testing.T) {
 	t.Chdir(t.TempDir())
-	oldRuntime := assetsRuntimeFlags.Load()
-	t.Cleanup(func() { assetsRuntimeFlags.Store(oldRuntime) })
-	SetRuntimeFlags(model.Flags{})
+	testutil.UseRuntimeFlags(t, model.Flags{})
 	putImage := func(fill color.NRGBA) {
 		img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
 		for y := 0; y < 16; y++ {

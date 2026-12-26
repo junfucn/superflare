@@ -95,7 +95,7 @@ func ParseRequestURL(r *http.Request) {
 
 // ParseDynamicUrlWith substitutes URL placeholders using info. Concurrency-safe when info is request-scoped.
 func ParseDynamicUrlWith(url string, info *DynamicURL) string {
-	if info == nil {
+	if info == nil || !strings.Contains(url, "{") {
 		return url
 	}
 	result := url

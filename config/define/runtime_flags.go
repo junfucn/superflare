@@ -18,17 +18,17 @@ type appRuntimeFlagsHolder struct {
 	cfg AppRuntimeFlagsSnapshot
 }
 
-var appRuntimeFlags = &appRuntimeFlagsHolder{}
+var appRuntimeFlags appRuntimeFlagsHolder
 
 func StoreAppRuntimeFlags(source model.Flags, base model.Flags, current model.Flags) {
 	appRuntimeFlags.mu.Lock()
+	defer appRuntimeFlags.mu.Unlock()
 	appRuntimeFlags.cfg = AppRuntimeFlagsSnapshot{
 		Source:  source,
 		Base:    base,
 		Current: current,
 	}
 	appRuntimeFlags.set = true
-	appRuntimeFlags.mu.Unlock()
 	MirrorAppRuntimeFlagsForLegacyGlobals(source, base, current)
 }
 
@@ -46,46 +46,44 @@ func StoreAppRuntimeCurrentFlags(flags model.Flags) {
 	StoreAppRuntimeFlags(flags, flags, flags)
 }
 
+// SnapshotAppRuntimeFlags returns all three flag sets before applying port
+// fallbacks. The boolean distinguishes a stored snapshot from legacy defaults.
 func SnapshotAppRuntimeFlags() (AppRuntimeFlagsSnapshot, bool) {
 	appRuntimeFlags.mu.RLock()
 	defer appRuntimeFlags.mu.RUnlock()
-	return appRuntimeFlags.cfg, appRuntimeFlags.set
+	if appRuntimeFlags.set {
+		return appRuntimeFlags.cfg, true
+	}
+	return AppRuntimeFlagsSnapshot{Source: AppSourceFlags, Base: AppBaseFlags, Current: AppFlags}, false
 }
 
 func CurrentAppRuntimeFlags() model.Flags {
-	if cfg, ok := SnapshotAppRuntimeFlags(); ok {
-		return cfg.Current
+	appRuntimeFlags.mu.RLock()
+	defer appRuntimeFlags.mu.RUnlock()
+	if appRuntimeFlags.set {
+		return appRuntimeFlags.cfg.Current
 	}
 	return AppFlags
 }
 
 func BaseAppRuntimeFlags() model.Flags {
-	if cfg, ok := SnapshotAppRuntimeFlags(); ok {
-		if cfg.Base.Port != 0 {
-			return cfg.Base
-		}
-		return cfg.Current
+	cfg, _ := SnapshotAppRuntimeFlags()
+	return cfg.baseFlags()
+}
+
+func (cfg *AppRuntimeFlagsSnapshot) baseFlags() model.Flags {
+	if cfg.Base.Port != 0 {
+		return cfg.Base
 	}
-	if AppBaseFlags.Port != 0 {
-		return AppBaseFlags
-	}
-	return AppFlags
+	return cfg.Current
 }
 
 func SourceAppRuntimeFlags() model.Flags {
-	if cfg, ok := SnapshotAppRuntimeFlags(); ok {
-		if cfg.Source.Port != 0 {
-			return cfg.Source
-		}
-		if cfg.Base.Port != 0 {
-			return cfg.Base
-		}
-		return cfg.Current
+	cfg, _ := SnapshotAppRuntimeFlags()
+	if cfg.Source.Port != 0 {
+		return cfg.Source
 	}
-	if AppSourceFlags.Port != 0 {
-		return AppSourceFlags
-	}
-	return BaseAppRuntimeFlags()
+	return cfg.baseFlags()
 }
 
 func ResetAppRuntimeFlags() {

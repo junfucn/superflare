@@ -1,6 +1,7 @@
 package home
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,10 +29,12 @@ func TestBookmarkGroupsPreserveOrderAndOwnTheirMarkup(t *testing.T) {
 		},
 	}
 	previousLoader := loadNormalBookmarks
-	loadNormalBookmarks = func() (model.Bookmarks, error) { return fixture, nil }
+	loadNormalBookmarks = func() (model.Bookmarks, error) {
+		return model.Bookmarks{Categories: fixture.Categories, Items: slices.Clone(fixture.Items)}, nil
+	}
 	t.Cleanup(func() { loadNormalBookmarks = previousLoader })
 	options := &model.Application{IconMode: define.IconModeHidden, Locale: "en", ShowBookmarks: true, ShowFavorites: true}
-	modules, err := generateBookmarkModules("", options, false, nil, false, true, true)
+	modules, err := generateBookmarkModules("", options, nil, false)
 	require.NoError(t, err)
 	markup := string(modules.Bookmarks)
 	previous := -1
@@ -51,7 +54,7 @@ func TestBookmarkGroupsPreserveOrderAndOwnTheirMarkup(t *testing.T) {
 	originalBookmarks := strings.Clone(markup)
 	originalFavorites := strings.Clone(string(modules.Favorites))
 	fixture.Items[0].Name = "Changed"
-	next, err := generateBookmarkModules("", options, false, nil, false, true, true)
+	next, err := generateBookmarkModules("", options, nil, false)
 	require.NoError(t, err)
 	require.Contains(t, string(next.Favorites), ">Changed<")
 	require.Equal(t, originalBookmarks, string(modules.Bookmarks))

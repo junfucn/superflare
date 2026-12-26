@@ -1,59 +1,56 @@
+.apps-surface,
+.bookmark-module .bookmark-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(180px, calc((100% + 18px) / var(--home-columns, 4) - 18px))), 1fr));
+  align-items: start;
+  column-gap: 18px;
+}
+
 .apps-surface {
   width: 100%;
 }
 
+.apps-surface::after {
+  display: none;
+}
+
 .apps-surface .app-container {
-  float: left;
-  width: 25%;
+  min-width: 0;
 }
 
 .apps-surface .app-item {
-  display: block;
-  padding: 2px 4px;
-  margin: 12px 0;
-  height: 40px;
-  overflow: hidden;
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  min-height: 66px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  transition: background-color .15s, border-color .15s;
 }
 
-.apps-surface .app-item:hover {
-  background-color: rgba(0, 0, 0, 0.2);
-  border-radius: 4px;
-  transition: all .1s;
+.apps-surface .app-item[href]:hover {
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-background));
+  border-color: var(--focus);
 }
 
 .apps-surface .app-item[aria-disabled="true"] {
   cursor: default;
-  opacity: 0.62;
-}
-
-.apps-surface .app-item[aria-disabled="true"]:hover {
-  background-color: transparent;
-}
-
-.apps-surface .app-item[aria-disabled="true"]:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  opacity: .62;
 }
 
 .apps-surface .app-icon {
-  width: 35px;
-  height: 35px;
-  position: absolute;
-  left: 5px;
+  flex: none;
+  display: grid;
+  place-items: center;
 }
 
-.apps-surface .app-icon * {
-  width: 90%;
-  color: var(--color-primary);
-}
-
-/* Non-inline icon mode */
-.apps-surface .app-icon img {
-  display: block;
-  width: 32px;
-  height: 32px;
-  color: var(--color-primary);
+.apps-surface .app-icon :is(img, svg) {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
 }
 
 .app-content-uppercase .apps-surface .app-text {
@@ -61,34 +58,26 @@
 }
 
 .apps-surface .app-text {
-  margin-left: 0;
+  min-width: 0;
+  flex: 1;
 }
 
-.apps-surface .app-text.has-icon {
-  margin-left: 35px;
+.apps-surface .app-title,
+.apps-surface .app-desc {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .apps-surface .app-title {
-  font-size: 1em;
-  font-weight: 500;
-  margin-bottom: -4px;
-
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .apps-surface .app-desc {
-  color: var(--color-accent);
-  font-weight: 400;
-  font-size: 0.8em;
-  opacity: 1;
-
-  margin-top: 4px;
-
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
 }
 
 .application-subdirectory-trigger .app-text {
@@ -194,12 +183,32 @@ body:not([data-home-dialog-ready]) .application-subdirectory-modal:target {
   overscroll-behavior: contain;
 }
 
+body[data-home-dialog-open],
 body:not([data-home-dialog-ready]):has(.application-subdirectory-modal:target) {
   overflow: hidden;
 }
 
 @media (max-width: 767px) {
-  .apps-surface .app-container {
-    width: 50%;
+  .apps-surface .app-item {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .apps-surface .app-icon :is(img, svg) {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+@media (max-width: 560px) {
+  .apps-surface {
+    grid-template-columns: repeat(min(2, var(--home-columns, 4)), minmax(0, 1fr));
+    column-gap: 12px;
+  }
+}
+
+@media (max-width: 340px) {
+  .apps-surface {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

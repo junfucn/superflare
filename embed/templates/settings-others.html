@@ -1,8 +1,7 @@
 {{ define "settings-others.html" }}
 <div class="setting-group-container">
 
-    {{ if .DisableLoginMode }}
-    {{else}}
+    {{ if not .DisableLoginMode }}
         {{ if .UserIsLogin }}
         <form method="POST" action="{{.LogoutURI}}">
             <div class="form-group form-about">
@@ -27,11 +26,11 @@
 
                 <div class="form-group">
                     <label for="user-name">{{ T .Locale "username" }}</label>
-                    <input type="text" name="username" id="user-name" class="option-input" placeholder='{{ T .Locale "username_placeholder" }}'>
+                    <input type="text" name="username" autocomplete="username" id="user-name" class="option-input" placeholder='{{ T .Locale "username_placeholder" }}'>
                 </div>
                 <div class="form-group">
                     <label for="user-pass">{{ T .Locale "password" }}</label>
-                    <input type="password" name="password" id="user-pass" class="option-input" placeholder='{{ T .Locale "password_placeholder" }}'>
+                    <input type="password" name="password" autocomplete="current-password" id="user-pass" class="option-input" placeholder='{{ T .Locale "password_placeholder" }}'>
                 </div>
                 <div class="form-group">
                     <input class="btn-submit" type="submit" value='{{ T .Locale "login" }}' />
@@ -52,15 +51,15 @@
             <h2>{{ T .Locale "login_config" }}</h2>
             <div class="form-group">
                 <label for="settings-login-user">{{ T .Locale "login_user_config" }}</label>
-                <input type="text" name="login-user" id="settings-login-user" class="option-input" placeholder='{{ T .Locale "login_user_config_placeholder" }}' value="{{.OptionLoginUser}}">
+                <input type="text" name="login-user" autocomplete="username" id="settings-login-user" class="option-input" placeholder='{{ T .Locale "login_user_config_placeholder" }}' value="{{.OptionLoginUser}}">
             </div>
             <div class="form-group">
                 <label for="settings-login-pass">{{ T .Locale "login_pass_config" }}</label>
-                <input type="password" name="login-pass" id="settings-login-pass" class="option-input" placeholder='{{ T .Locale "login_pass_config_placeholder" }}'>
+                <input type="password" name="login-pass" autocomplete="new-password" id="settings-login-pass" class="option-input" placeholder='{{ T .Locale "login_pass_config_placeholder" }}'>
             </div>
             <div class="form-group">
                 <label for="settings-login-pass-confirm">{{ T .Locale "login_pass_confirm_config" }}</label>
-                <input type="password" name="login-pass-confirm" id="settings-login-pass-confirm" class="option-input" placeholder='{{ T .Locale "login_pass_confirm_placeholder" }}'>
+                <input type="password" name="login-pass-confirm" autocomplete="new-password" id="settings-login-pass-confirm" class="option-input" placeholder='{{ T .Locale "login_pass_confirm_placeholder" }}'>
             </div>
             {{ if .LoginConfigError }}
             <p class="help-text">{{ T .Locale .LoginConfigError }}</p>

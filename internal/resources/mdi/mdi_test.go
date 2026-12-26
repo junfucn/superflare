@@ -8,20 +8,8 @@ import (
 
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/model"
+	"github.com/junfuchang/superflare/internal/testutil"
 )
-
-func saveMDIRuntimeFlags() (mdiRuntimeSnapshot, bool) {
-	mdiRuntimeFlags.mu.RLock()
-	defer mdiRuntimeFlags.mu.RUnlock()
-	return mdiRuntimeFlags.cfg, mdiRuntimeFlags.set
-}
-
-func restoreMDIRuntimeFlags(cfg mdiRuntimeSnapshot, set bool) {
-	mdiRuntimeFlags.mu.Lock()
-	mdiRuntimeFlags.cfg = cfg
-	mdiRuntimeFlags.set = set
-	mdiRuntimeFlags.mu.Unlock()
-}
 
 func storeMDITestTheme(name string, primary string) {
 	define.StoreThemeRuntimeSnapshot(define.ThemeRuntimeSnapshot{
@@ -121,15 +109,7 @@ func TestGetIconSVGDataByNameWorksWithoutMemFs(t *testing.T) {
 }
 
 func TestGetIconByNameKeepsMinimumRequestModeAfterAppFlagsChange(t *testing.T) {
-	origFlags := define.AppFlags
-	origRuntime, origRuntimeSet := saveMDIRuntimeFlags()
-	defer func() {
-		define.AppFlags = origFlags
-		restoreMDIRuntimeFlags(origRuntime, origRuntimeSet)
-	}()
-
-	define.AppFlags = model.Flags{EnableMinimumRequest: true}
-	mdiRuntimeFlags.Store(mdiRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{EnableMinimumRequest: true})
 	define.AppFlags = model.Flags{EnableMinimumRequest: false}
 
 	got := GetIconByName("bookmark")
@@ -142,15 +122,7 @@ func TestGetIconURLByNameKeepsDebugSuffixAfterAppFlagsChange(t *testing.T) {
 	if err := Init(); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
-	origFlags := define.AppFlags
-	origRuntime, origRuntimeSet := saveMDIRuntimeFlags()
-	defer func() {
-		define.AppFlags = origFlags
-		restoreMDIRuntimeFlags(origRuntime, origRuntimeSet)
-	}()
-
-	define.AppFlags = model.Flags{DebugMode: true}
-	mdiRuntimeFlags.Store(mdiRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{DebugMode: true})
 	define.AppFlags = model.Flags{DebugMode: false}
 
 	got := GetIconURLByName("bookmark")

@@ -19,6 +19,7 @@ import (
 	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/fn"
 	"github.com/junfuchang/superflare/internal/resources/mdi"
+	"github.com/junfuchang/superflare/internal/testutil"
 )
 
 func TestDefaultIconURLsContainVersion(t *testing.T) {
@@ -347,9 +348,7 @@ func TestSiteIconProxyFallsBackToBuiltinBookmarkIconWithoutMDICache(t *testing.T
 func TestSiteIconProxyCacheHitServesCachedData(t *testing.T) {
 	setupAssetsConfigDir(t)
 	define.Init()
-	previousRuntime := assetsRuntimeFlags.Load()
-	SetRuntimeFlags(model.Flags{DebugMode: false})
-	t.Cleanup(func() { assetsRuntimeFlags.Store(previousRuntime) })
+	testutil.UseRuntimeFlags(t, model.Flags{DebugMode: false})
 	define.StoreThemeRuntimeSnapshot(define.ThemeRuntimeSnapshot{
 		Name:    "blackboard",
 		Primary: "rgba(255, 253, 234, 1)",

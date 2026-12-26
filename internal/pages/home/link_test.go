@@ -13,9 +13,25 @@ import (
 	"golang.org/x/net/html"
 )
 
+func renderBookmarkHref(sourceURL, localURL string, encrypted bool, requestURL *fn.DynamicURL) string {
+	var b bytes.Buffer
+	b.WriteString("<a")
+	item := model.Bookmark{URL: sourceURL, LocalURL: localURL}
+	renderBookmarkLinkAttributes(&b, item, false, &model.Application{EnableEncryptedLink: encrypted}, requestURL)
+	b.WriteByte('>')
+	anchor := html.NewTokenizer(&b)
+	anchor.Next()
+	for _, attr := range anchor.Token().Attr {
+		if attr.Key == "href" {
+			return attr.Val
+		}
+	}
+	return ""
+}
+
 func TestRenderBookmarkHrefPrefersLocalURL(t *testing.T) {
 	requestURL := &fn.DynamicURL{Hostname: "192.168.1.20"}
-	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.1.10/app", true, false, requestURL)
+	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.1.10/app", false, requestURL)
 	parsed, err := url.Parse(href)
 	if err != nil {
 		t.Fatalf("parse href: %v", err)
@@ -37,7 +53,7 @@ func TestRenderBookmarkHrefPrefersLocalURL(t *testing.T) {
 }
 
 func TestRenderBookmarkHrefChecksIdentityFromPublicNetwork(t *testing.T) {
-	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.1.10/app", false, false, nil)
+	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.1.10/app", false, nil)
 	parsed, err := url.Parse(href)
 	if err != nil || parsed.Path != define.MiscPages.RedirLocal.Path {
 		t.Fatalf("expected browser identity check, got %q", href)
@@ -46,7 +62,7 @@ func TestRenderBookmarkHrefChecksIdentityFromPublicNetwork(t *testing.T) {
 
 func TestRenderBookmarkHrefAllowsRoutedLocalNetwork(t *testing.T) {
 	requestURL := &fn.DynamicURL{Hostname: "192.168.0.10"}
-	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.10.1/app", true, false, requestURL)
+	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.10.1/app", false, requestURL)
 	parsed, err := url.Parse(href)
 	if err != nil || parsed.Path != define.MiscPages.RedirLocal.Path {
 		t.Fatalf("expected identity check for routed network, got %q", href)
@@ -55,7 +71,7 @@ func TestRenderBookmarkHrefAllowsRoutedLocalNetwork(t *testing.T) {
 
 func TestRenderBookmarkHrefDoesNotGateOnForwardedClientSubnet(t *testing.T) {
 	requestURL := &fn.DynamicURL{Hostname: "superflare.example.com", RemoteHost: "192.168.0.88"}
-	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.10.1/app", true, false, requestURL)
+	href := renderBookmarkHref("https://public.example.com/app", "http://192.168.10.1/app", false, requestURL)
 	parsed, err := url.Parse(href)
 	if err != nil || parsed.Path != define.MiscPages.RedirLocal.Path {
 		t.Fatalf("expected browser identity check, got %q", href)
@@ -63,7 +79,7 @@ func TestRenderBookmarkHrefDoesNotGateOnForwardedClientSubnet(t *testing.T) {
 }
 
 func TestRenderBookmarkHrefKeepsEncryptedSourceWhenNoLocalURL(t *testing.T) {
-	href := renderBookmarkHref("https://public.example.com/app", "", true, true, nil)
+	href := renderBookmarkHref("https://public.example.com/app", "", true, nil)
 	parsed, err := url.Parse(href)
 	if err != nil {
 		t.Fatalf("parse href: %v", err)
@@ -74,7 +90,7 @@ func TestRenderBookmarkHrefKeepsEncryptedSourceWhenNoLocalURL(t *testing.T) {
 }
 
 func TestRenderBookmarkHrefDoesNotUseLocalRedirWhenSourceURLIsNonHTTP(t *testing.T) {
-	href := renderBookmarkHref("chrome-extension://abc/index.html", "http://192.168.1.10/app", true, false, nil)
+	href := renderBookmarkHref("chrome-extension://abc/index.html", "http://192.168.1.10/app", false, nil)
 	parsed, err := url.Parse(href)
 	if err != nil {
 		t.Fatalf("parse href: %v", err)
@@ -102,7 +118,7 @@ func TestRenderBookmarkHrefRejectsExecutableSchemes(t *testing.T) {
 		"java\tscript:alert(1)",
 		"https://example.invalid/\npath",
 	} {
-		if got := renderBookmarkHref(rawURL, "", false, true, nil); got != "" {
+		if got := renderBookmarkHref(rawURL, "", true, nil); got != "" {
 			t.Errorf("renderBookmarkHref(%q) = %q; want disabled link", rawURL, got)
 		}
 	}
@@ -113,7 +129,7 @@ func TestRenderBookmarkHrefPreservesNonExecutableSchemes(t *testing.T) {
 		"mailto:help@example.invalid",
 		"custom-app://open/item",
 	} {
-		if got := renderBookmarkHref(rawURL, "", false, false, nil); got != rawURL {
+		if got := renderBookmarkHref(rawURL, "", false, nil); got != rawURL {
 			t.Errorf("renderBookmarkHref(%q) = %q; want original URL", rawURL, got)
 		}
 	}
@@ -121,7 +137,7 @@ func TestRenderBookmarkHrefPreservesNonExecutableSchemes(t *testing.T) {
 		"chrome-extension://abcdefghijklmnop/index.html",
 		"CHROME-EXTENSION://abcdefghijklmnop/index.html",
 	} {
-		if got := renderBookmarkHref(rawURL, "", false, false, nil); got == "" || got == rawURL {
+		if got := renderBookmarkHref(rawURL, "", false, nil); got == "" || got == rawURL {
 			t.Errorf("chrome extension URL should keep the existing helper redirect, got %q", got)
 		}
 	}
@@ -131,7 +147,7 @@ func TestRenderBookmarkItemDisablesExecutableURL(t *testing.T) {
 	var output bytes.Buffer
 	options := &model.Application{OpenBookmarkNewTab: true, EnableEncryptedLink: true, IconMode: define.IconModeHidden}
 	item := model.Bookmark{Name: "Unsafe", URL: "javascript:alert(1)", LocalURL: "http://192.168.1.10/app"}
-	renderBookmarkItem(&output, item, options, false, nil)
+	renderBookmarkItem(&output, item, options, nil)
 	got := output.String()
 	if strings.Contains(got, "href=") || strings.Contains(got, "data-network-") || !strings.Contains(got, `tabindex="0" role="link" aria-disabled="true"`) || !strings.Contains(got, "Unsafe") {
 		t.Fatalf("unsafe bookmark should remain visible but non-interactive: %s", got)
@@ -141,7 +157,7 @@ func TestRenderBookmarkItemDisablesExecutableURL(t *testing.T) {
 func TestRenderApplicationItemDisablesExecutableURL(t *testing.T) {
 	var output bytes.Buffer
 	options := &model.Application{OpenAppNewTab: true, IconMode: define.IconModeHidden}
-	renderApplicationItem(&output, model.Bookmark{Name: "Unsafe", URL: "javascript:alert(1)"}, options, false, nil)
+	renderApplicationItem(&output, model.Bookmark{Name: "Unsafe", URL: "javascript:alert(1)"}, options, nil)
 	got := output.String()
 	if strings.Contains(got, "href=") || strings.Contains(got, `target="_blank"`) || !strings.Contains(got, `tabindex="0" role="link" aria-disabled="true"`) || !strings.Contains(got, "Unsafe") {
 		t.Fatalf("unsafe application should remain visible but non-interactive: %s", got)
@@ -150,7 +166,7 @@ func TestRenderApplicationItemDisablesExecutableURL(t *testing.T) {
 
 func TestRenderNetworkLinksCanSkipProbePage(t *testing.T) {
 	item := model.Bookmark{Name: "Example", URL: "https://example.com/app", LocalURL: "http://192.168.1.10/app"}
-	for _, renderer := range []func(*bytes.Buffer, model.Bookmark, *model.Application, bool, *fn.DynamicURL){
+	for _, renderer := range []func(*bytes.Buffer, model.Bookmark, *model.Application, *fn.DynamicURL){
 		renderBookmarkItem, renderApplicationItem,
 	} {
 		for _, tc := range []struct {
@@ -163,7 +179,7 @@ func TestRenderNetworkLinksCanSkipProbePage(t *testing.T) {
 		} {
 			var output bytes.Buffer
 			options := &model.Application{LocalNetworkDirectFallback: tc.direct, EnableEncryptedLink: tc.encrypted, IconMode: define.IconModeHidden}
-			renderer(&output, item, options, false, nil)
+			renderer(&output, item, options, nil)
 			got := output.String()
 			if !strings.Contains(got, ` href="`+tc.wantHrefPrefix) ||
 				!strings.Contains(got, `data-network-local="`+item.LocalURL+`"`) ||
@@ -184,9 +200,9 @@ func TestRenderedNavigationPreservesEscapedURLAttributes(t *testing.T) {
 			var output bytes.Buffer
 			item := model.Bookmark{Name: "Test", URL: source}
 			if application {
-				renderApplicationItem(&output, item, &model.Application{IconMode: define.IconModeHidden}, false, nil)
+				renderApplicationItem(&output, item, &model.Application{IconMode: define.IconModeHidden}, nil)
 			} else {
-				renderBookmarkItem(&output, item, &model.Application{IconMode: define.IconModeHidden}, false, nil)
+				renderBookmarkItem(&output, item, &model.Application{IconMode: define.IconModeHidden}, nil)
 			}
 			tokens := html.NewTokenizer(strings.NewReader(output.String()))
 			found := false
@@ -216,7 +232,7 @@ func TestRenderedNavigationPreservesEscapedURLAttributes(t *testing.T) {
 
 func TestEncryptedBookmarkPreservesOriginalTarget(t *testing.T) {
 	const source = " https://example.invalid/path "
-	target, err := url.Parse(renderBookmarkHref(source, "", false, true, nil))
+	target, err := url.Parse(renderBookmarkHref(source, "", true, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

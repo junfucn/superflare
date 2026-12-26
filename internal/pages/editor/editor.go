@@ -36,6 +36,7 @@ import (
 	"github.com/junfuchang/superflare/internal/localnetwork"
 	"github.com/junfuchang/superflare/internal/netutil"
 	"github.com/junfuchang/superflare/internal/pool"
+	"github.com/junfuchang/superflare/internal/resources/templates"
 	"github.com/junfuchang/superflare/internal/statuspage"
 )
 
@@ -63,61 +64,6 @@ const editorNoticeQueryKey = "notice"
 const editorNoticeSaveSuccess = "save_success"
 const editorNoticeRestoreSuccess = "restore_success"
 
-type editorRuntimeSnapshot struct {
-	DebugMode bool
-}
-
-type editorRuntimeHolder struct {
-	mu  sync.RWMutex
-	set bool
-	cfg editorRuntimeSnapshot
-}
-
-func (h *editorRuntimeHolder) Load() editorRuntimeSnapshot {
-	if h == nil {
-		return editorRuntimeSnapshot{}
-	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if !h.set {
-		return editorRuntimeSnapshot{}
-	}
-	return h.cfg
-}
-
-func (h *editorRuntimeHolder) Store(cfg editorRuntimeSnapshot) {
-	if h == nil {
-		return
-	}
-	h.mu.Lock()
-	h.set = true
-	h.cfg = cfg
-	h.mu.Unlock()
-}
-
-var editorRuntimeFlags = &editorRuntimeHolder{}
-
-func editorRuntimeSnapshotFromFlags(flags model.Flags) editorRuntimeSnapshot {
-	return editorRuntimeSnapshot{DebugMode: flags.DebugMode}
-}
-
-func currentEditorRuntime() editorRuntimeSnapshot {
-	editorRuntimeFlags.mu.RLock()
-	hasValue := editorRuntimeFlags.set
-	cfg := editorRuntimeFlags.cfg
-	editorRuntimeFlags.mu.RUnlock()
-	if hasValue {
-		return cfg
-	}
-	cfg = editorRuntimeSnapshotFromFlags(define.CurrentAppRuntimeFlags())
-	editorRuntimeFlags.Store(cfg)
-	return cfg
-}
-
-func SetRuntimeFlags(flags model.Flags) {
-	editorRuntimeFlags.Store(editorRuntimeSnapshotFromFlags(flags))
-}
-
 //go:embed editor-assets
 var editorAssets embed.FS
 
@@ -141,7 +87,7 @@ func RegisterRouting(e *echo.Echo) {
 
 func RegisterAssetRouting(e *echo.Echo) {
 	var assetFS fs.FS
-	if currentEditorRuntime().DebugMode && registerLocalVendorAssets(e) {
+	if define.CurrentAppRuntimeFlags().DebugMode && registerLocalVendorAssets(e) {
 		assetFS = os.DirFS("embed/assets/vendor/editor-assets")
 		// Local development can run without copying generated assets first.
 	} else if introAssets, err := fs.Sub(editorAssets, "editor-assets"); err == nil {
@@ -180,7 +126,7 @@ func serveEditorAsset(assetFS fs.FS, name string, contentType string) echo.Handl
 }
 
 func getDebugAssetVersion() string {
-	if currentEditorRuntime().DebugMode {
+	if define.CurrentAppRuntimeFlags().DebugMode {
 		return "?v=dev"
 	}
 	return ""
@@ -1224,7 +1170,7 @@ func render(c *echo.Context) error {
 	defer pool.PutTemplateMap(m)
 	m["PageName"] = "Editor"
 	m["SettingPages"] = define.SettingPages
-	m["DebugMode"] = currentEditorRuntime().DebugMode
+	m["DebugMode"] = define.CurrentAppRuntimeFlags().DebugMode
 	m["DebugAssetVersion"] = getDebugAssetVersion()
 	m["DataCategories"] = template.HTML(snapshot.Categories)
 	m["DataBookmarks"] = template.HTML(snapshot.Bookmarks)
@@ -1244,7 +1190,7 @@ func render(c *echo.Context) error {
 	m["OptionShowBookmarks"] = options.ShowBookmarks
 	m["OperationNotice"] = resolveEditorOperationNotice(options.Locale, c.QueryParam(editorNoticeQueryKey))
 	m["RenderWarnings"] = renderWarnings
-	return c.Render(http.StatusOK, "editor.html", m)
+	return templates.Render(c, http.StatusOK, "editor.html", m)
 }
 
 func editorPortHost(origin string, request *http.Request) string {

@@ -14,21 +14,19 @@ import (
 	"github.com/junfuchang/superflare/internal/localnetwork"
 )
 
-func renderBookmarkHref(sourceURL string, localURL string, preferLocal bool, enableEncryptedLink bool, requestURL *fn.DynamicURL) string {
-	if !isSafeBookmarkURL(sourceURL) {
+func bookmarkSourceHref(sourceURL string, enableEncryptedLink bool, requestURL *fn.DynamicURL) string {
+	if !validation.IsSafeNavigationURL(sourceURL) {
 		return ""
 	}
-	if shouldUseLocalRedirect(sourceURL, localURL, preferLocal, requestURL) {
-		return define.MiscPages.RedirLocal.Path + "?go=" + data.Base64EncodeUrl(sourceURL) + "&local=" + data.Base64EncodeUrl(localURL) + redirectPageContext(requestURL)
-	}
-	if strings.HasPrefix(strings.ToLower(sourceURL), "chrome-extension://") || enableEncryptedLink {
+	scheme, _, hasScheme := strings.Cut(sourceURL, "://")
+	if enableEncryptedLink || hasScheme && strings.EqualFold(scheme, "chrome-extension") {
 		return define.MiscPages.RedirHelper.Path + "?go=" + data.Base64EncodeUrl(sourceURL) + redirectPageContext(requestURL)
 	}
 	return sourceURL
 }
 
-func isSafeBookmarkURL(rawURL string) bool {
-	return validation.IsSafeNavigationURL(rawURL)
+func localRedirectHref(sourceURL, localURL string, requestURL *fn.DynamicURL) string {
+	return define.MiscPages.RedirLocal.Path + "?go=" + data.Base64EncodeUrl(sourceURL) + "&local=" + data.Base64EncodeUrl(localURL) + redirectPageContext(requestURL)
 }
 
 func renderBookmarkNavigationAttributes(b *bytes.Buffer, href string, openInNewTab bool) {
@@ -56,20 +54,16 @@ func redirectPageContext(requestURL *fn.DynamicURL) string {
 	return "&from=" + url.QueryEscape(requestURI)
 }
 
-func shouldUseLocalRedirect(sourceURL string, localURL string, preferLocal bool, requestURL *fn.DynamicURL) bool {
-	return isHTTPBookmarkURL(sourceURL) && isHTTPBookmarkURL(localURL) && sourceURL != localURL
+func shouldUseLocalRedirect(sourceURL, localURL string) bool {
+	return localURL != "" && sourceURL != localURL && localnetwork.IsHTTPURL(localURL) && localnetwork.IsHTTPURL(sourceURL)
 }
 
-func isHTTPBookmarkURL(rawURL string) bool {
-	return localnetwork.IsHTTPURL(rawURL)
-}
-
-func renderBookmarkLinkAttributes(b *bytes.Buffer, item model.Bookmark, openInNewTab bool, options *model.Application, preferLocal bool, requestURL *fn.DynamicURL) {
-	sourceHref := renderBookmarkHref(item.URL, "", false, options.EnableEncryptedLink, requestURL)
-	hasLocal := sourceHref != "" && shouldUseLocalRedirect(item.URL, item.LocalURL, preferLocal, requestURL)
+func renderBookmarkLinkAttributes(b *bytes.Buffer, item model.Bookmark, openInNewTab bool, options *model.Application, requestURL *fn.DynamicURL) {
+	sourceHref := bookmarkSourceHref(item.URL, options.EnableEncryptedLink, requestURL)
+	hasLocal := sourceHref != "" && shouldUseLocalRedirect(item.URL, item.LocalURL)
 	href := sourceHref
 	if hasLocal && !options.LocalNetworkDirectFallback {
-		href = renderBookmarkHref(item.URL, item.LocalURL, preferLocal, options.EnableEncryptedLink, requestURL)
+		href = localRedirectHref(item.URL, item.LocalURL, requestURL)
 	}
 	renderBookmarkNavigationAttributes(b, href, openInNewTab)
 	if !hasLocal {

@@ -257,8 +257,8 @@ func (c *siteIconMemoryCache) Len() int {
 // siteIconSourceEntry is the memoized result of resolving a bookmark link to
 // its canonical favicon source URL.
 type siteIconSourceEntry struct {
-	iconURL   string
-	proxyable bool
+	iconURL  string
+	assetURL string
 }
 
 // siteIconSourceCache memoizes resolveSiteFaviconSource. The resolution only
@@ -291,34 +291,28 @@ func (c *siteIconSourceCacheStore) Store(key string, entry siteIconSourceEntry) 
 
 var siteIconSources siteIconSourceCacheStore
 
-// resolveSiteFaviconSource derives the canonical favicon URL for a bookmark
-// link with a single URL parse and reports whether that URL can be served
-// through the favicon proxy.
-//
-// The derived URL is built from the parsed scheme and host only, so it never
-// carries userinfo and always re-parses as a proxyable URL whenever it is
-// non-empty. That is why proxyable simply mirrors "we produced a URL".
-func resolveSiteFaviconSource(bookmarkLink string) (string, bool) {
+// Both URLs depend only on the configured link. Cache availability and failure
+// cooldowns still need to be checked at the time the icon is displayed.
+func resolveSiteFaviconSource(bookmarkLink string) siteIconSourceEntry {
 	bookmarkLink = strings.TrimSpace(bookmarkLink)
 	if bookmarkLink == "" {
-		return "", false
+		return siteIconSourceEntry{}
 	}
 	if cached, ok := siteIconSources.Load(bookmarkLink); ok {
-		return cached.iconURL, cached.proxyable
+		return cached
 	}
-	iconURL := ""
+	var entry siteIconSourceEntry
 	u, err := url.Parse(bookmarkLink)
-	if err == nil && u.Hostname() != "" && strings.TrimSpace(u.Scheme) != "" {
-		iconURL = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/favicon.ico"}).String()
+	if err == nil && u.Hostname() != "" && u.Scheme != "" {
+		entry.iconURL = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/favicon.ico"}).String()
+		entry.assetURL = siteIconProxyURL(entry.iconURL)
 	}
-	entry := siteIconSourceEntry{iconURL: iconURL, proxyable: iconURL != ""}
 	siteIconSources.Store(bookmarkLink, entry)
-	return entry.iconURL, entry.proxyable
+	return entry
 }
 
 func GetSiteFaviconURL(bookmarkLink string) string {
-	iconURL, _ := resolveSiteFaviconSource(bookmarkLink)
-	return iconURL
+	return resolveSiteFaviconSource(bookmarkLink).iconURL
 }
 
 func isProxyableSiteFaviconURL(iconURL string) bool {
@@ -336,31 +330,19 @@ func isProxyableSiteFaviconURL(iconURL string) bool {
 }
 
 func GetSiteFaviconAssetURL(bookmarkLink string) string {
-	iconURL, proxyable := resolveSiteFaviconSource(bookmarkLink)
-	if iconURL == "" {
+	source := resolveSiteFaviconSource(bookmarkLink)
+	if source.iconURL == "" || siteFaviconFailureActive(source.iconURL) {
 		return ""
 	}
-	if proxyable {
-		if siteFaviconFailureActive(iconURL) {
-			return ""
-		}
-		return siteIconProxyURL(iconURL)
-	}
-	return iconURL
+	return source.assetURL
 }
 
 func GetSiteFaviconAssetURLFast(bookmarkLink string) string {
-	iconURL, proxyable := resolveSiteFaviconSource(bookmarkLink)
-	if iconURL == "" {
+	source := resolveSiteFaviconSource(bookmarkLink)
+	if source.iconURL == "" || !hasValidatedSiteFaviconFast(source.iconURL) {
 		return ""
 	}
-	if proxyable {
-		if hasValidatedSiteFaviconFast(iconURL) {
-			return siteIconProxyURL(iconURL)
-		}
-		return ""
-	}
-	return iconURL
+	return source.assetURL
 }
 
 type siteIconCacheStamp struct {
@@ -443,8 +425,7 @@ func hasValidatedSiteFaviconFast(iconURL string) bool {
 }
 
 func siteIconProxyURL(iconURL string) string {
-	query := url.Values{"src": {iconURL}}
-	return siteIconProxyPath + "?" + query.Encode()
+	return siteIconProxyPath + "?src=" + url.QueryEscape(iconURL)
 }
 
 func GetSiteFavicon(bookmarkLink string, fallback string) string {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/junfuchang/superflare/config/define"
 	"github.com/junfuchang/superflare/config/model"
+	"github.com/junfuchang/superflare/internal/testutil"
 	"github.com/labstack/echo/v5"
 )
 
@@ -86,9 +87,7 @@ func TestGetUserHomePageRejectsNonHomePageContent(t *testing.T) {
 		getGuideHTML = origFetch
 	})
 
-	origFlags := define.AppFlags
-	t.Cleanup(func() { define.AppFlags = origFlags })
-	define.AppFlags.Port = 3636
+	testutil.UseRuntimeFlags(t, model.Flags{Port: 3636})
 
 	_, err := getUserHomePage()
 	if err == nil {
@@ -100,14 +99,7 @@ func TestGetUserHomePageRejectsNonHomePageContent(t *testing.T) {
 }
 
 func TestRenderReturnsStyledErrorPageWhenGuideSourceUnavailable(t *testing.T) {
-	origFlags := define.AppFlags
-	origRuntime, origRuntimeSet := saveGuideRuntimeFlags()
-	defer func() {
-		define.AppFlags = origFlags
-		restoreGuideRuntimeFlags(origRuntime, origRuntimeSet)
-	}()
-	define.AppFlags = model.Flags{Port: 1}
-	guideRuntimeFlags.Store(guideRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{Port: 1})
 
 	tmpDir := t.TempDir()
 	oldWd, err := os.Getwd()
@@ -172,16 +164,9 @@ func TestRenderReturnsStyledErrorPageWhenConfigBroken(t *testing.T) {
 
 func TestGetUserHomePageUsesStoredRuntimePortAfterAppFlagsChange(t *testing.T) {
 	origFetch := getGuideHTML
-	origFlags := define.AppFlags
-	origRuntime, origRuntimeSet := saveGuideRuntimeFlags()
-	t.Cleanup(func() {
-		getGuideHTML = origFetch
-		define.AppFlags = origFlags
-		restoreGuideRuntimeFlags(origRuntime, origRuntimeSet)
-	})
+	t.Cleanup(func() { getGuideHTML = origFetch })
 
-	define.AppFlags = model.Flags{Port: 3636}
-	guideRuntimeFlags.Store(guideRuntimeSnapshotFromFlags(define.AppFlags))
+	testutil.UseRuntimeFlags(t, model.Flags{Port: 3636})
 	define.AppFlags = model.Flags{Port: 3737}
 
 	var gotURL string
@@ -196,17 +181,4 @@ func TestGetUserHomePageUsesStoredRuntimePortAfterAppFlagsChange(t *testing.T) {
 	if gotURL != "http://localhost:3636/" {
 		t.Fatalf("expected stored runtime port to be used, got %q", gotURL)
 	}
-}
-
-func saveGuideRuntimeFlags() (guideRuntimeSnapshot, bool) {
-	guideRuntimeFlags.mu.RLock()
-	defer guideRuntimeFlags.mu.RUnlock()
-	return guideRuntimeFlags.cfg, guideRuntimeFlags.set
-}
-
-func restoreGuideRuntimeFlags(cfg guideRuntimeSnapshot, set bool) {
-	guideRuntimeFlags.mu.Lock()
-	guideRuntimeFlags.cfg = cfg
-	guideRuntimeFlags.set = set
-	guideRuntimeFlags.mu.Unlock()
 }

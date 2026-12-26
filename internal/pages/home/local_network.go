@@ -10,7 +10,7 @@ import (
 func hasLocalNetworkLinks(groups ...[]model.Bookmark) bool {
 	for _, items := range groups {
 		for _, item := range items {
-			if shouldUseLocalRedirect(item.URL, item.LocalURL, false, nil) {
+			if shouldUseLocalRedirect(item.URL, item.LocalURL) {
 				return true
 			}
 		}

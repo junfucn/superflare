@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/labstack/echo/v5"
 
@@ -14,7 +15,6 @@ import (
 	"github.com/junfuchang/superflare/internal/auth"
 	"github.com/junfuchang/superflare/internal/footer"
 	"github.com/junfuchang/superflare/internal/localnetwork"
-	"github.com/junfuchang/superflare/internal/pool"
 	"github.com/junfuchang/superflare/internal/resources/mdi"
 	settingsroot "github.com/junfuchang/superflare/internal/settings"
 	"github.com/junfuchang/superflare/internal/statuspage"
@@ -175,89 +175,46 @@ func normalizeLocaleOption(input string) (string, error) {
 }
 
 func pageAppearance(c *echo.Context) error {
-	options, err := data.GetAllSettingsOptions()
-	if err != nil {
-		statuspage.BindOptionsLoadError(c, err)
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(statuspage.CurrentLocale(c), http.StatusInternalServerError, err.Error()))
-	}
-	statuspage.BindOptions(c, options)
-	options, renderWarnings := statuspage.PrepareSettingsOptionsForRender(options)
-	locale := options.Locale
-	iconMode := strings.ToUpper(strings.TrimSpace(options.IconMode))
-	if iconMode == "" {
-		iconMode = define.IconModeMissingFill
-	}
-	showLoginInfo := false
-	userName := ""
-	loginDate := ""
-	loginDisplay, err := auth.ResolveLoginDisplayStateForStrictView(c)
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	showLoginInfo = loginDisplay.ShowLoginInfo
-	userName = loginDisplay.UserName
-	loginDate = loginDisplay.LoginDate
-	renderWarnings = auth.AppendSessionWarnings(c, locale, renderWarnings)
-	pageStyle, styleWarning, err := statuspage.RequireConfiguredBodyStyleForRender(locale, "settings")
-	if err != nil {
-		return statuspage.HTML(c, http.StatusInternalServerError, statuspage.BuildHTTPErrorPage(locale, http.StatusInternalServerError, err.Error()))
-	}
-	if styleWarning != "" {
-		renderWarnings = append(renderWarnings, styleWarning)
-	}
-	m := pool.GetTemplateMap()
-	defer pool.PutTemplateMap(m)
-	m["DebugMode"] = settingsroot.CurrentRuntime().DebugMode
-	m["PageInlineStyle"] = define.GetPageInlineStyle()
-	m["PageName"] = "Appearance"
-	m["PageAppearance"] = pageStyle
-	m["SettingPages"] = define.SettingPages
-	m["ShowSettingsSidebar"] = true
-	m["ShowPortsSettings"] = !auth.IsLoginDisabled(c)
-	m["DisableLoginMode"] = auth.IsLoginDisabled(c)
-	m["SettingsURI"] = define.RegularPages.Settings.Path
-	m["ShowLoginInfo"] = showLoginInfo
-	m["UserIsLogin"] = showLoginInfo
-	m["UserName"] = userName
-	m["LoginDate"] = loginDate
-	m["OptionTitle"] = options.Title
-	footer.BindTemplateData(m, options.Footer)
-	m["OptionSiteIcon"] = options.SiteIcon
-	m["SiteIconOptions"] = renderSiteIconOptions()
-	m["OptionOpenAppNewTab"] = options.OpenAppNewTab
-	m["OptionOpenBookmarkNewTab"] = options.OpenBookmarkNewTab
-	m["OptionLocalNetworkURL"] = options.LocalNetworkURL
-	m["OptionLocalNetworkDirectFallback"] = options.LocalNetworkDirectFallback
-	m["DefaultLocalNetworkOrigin"] = localnetwork.Origin("", c.Request())
-	m["LocalNetworkStyle"] = localnetwork.Style()
-	m["LocalNetworkScript"] = localnetwork.Script(localnetwork.Config(options, c.Request()))
-	m["LocalNetworkRefreshIcon"] = template.HTML(mdi.GetIconByName("refresh"))
-	m["OptionShowTitle"] = options.ShowTitle
-	m["OptionGreetings"] = options.Greetings
-	m["OptionShowDateTime"] = options.ShowDateTime
-	m["OptionShowApps"] = options.ShowApps
-	m["OptionShowFavorites"] = options.ShowFavorites
-	m["OptionShowBookmarks"] = options.ShowBookmarks
-	m["OptionAppsTitle"] = options.AppsTitle
-	m["OptionFavoritesTitle"] = options.FavoritesTitle
-	m["OptionBookmarksTitle"] = options.BookmarksTitle
-	m["OptionBookmarkCategoryColor"] = options.BookmarkCategoryColor
-	m["OptionBookmarkItemColor"] = options.BookmarkItemColor
-	m["OptionHideSettingsButton"] = options.HideSettingsButton
-	m["OptionHideHelpButton"] = options.HideHelpButton
-	m["OptionHideWarningsButton"] = options.HideWarningsButton
-	m["OptionEnableEncryptedLink"] = options.EnableEncryptedLink
-	m["OptionKeepLetterCase"] = options.KeepLetterCase
-	m["OptionIconMode"] = iconMode
-	m["OptionLocale"] = locale
-	m["OptionHomeMaxColumns"] = options.HomeMaxColumns
-	m["OptionHomeMaxWidth"] = options.HomeMaxWidth
-	m["Locale"] = locale
-	m["RenderWarnings"] = renderWarnings
-	return settingsroot.Render(c, http.StatusOK, m)
+	return settingsroot.Render(c, http.StatusOK, "Appearance", func(page settingsroot.Page) error {
+		m, options := page.Data, page.Options
+		iconMode := strings.ToUpper(strings.TrimSpace(options.IconMode))
+		if iconMode == "" {
+			iconMode = define.IconModeMissingFill
+		}
+		m["SiteIconOptions"] = renderSiteIconOptions()
+		m["OptionOpenAppNewTab"] = options.OpenAppNewTab
+		m["OptionOpenBookmarkNewTab"] = options.OpenBookmarkNewTab
+		m["OptionLocalNetworkURL"] = options.LocalNetworkURL
+		m["OptionLocalNetworkDirectFallback"] = options.LocalNetworkDirectFallback
+		m["DefaultLocalNetworkOrigin"] = localnetwork.Origin("", c.Request())
+		m["LocalNetworkStyle"] = localnetwork.Style()
+		m["LocalNetworkScript"] = localnetwork.Script(localnetwork.Config(options, c.Request()))
+		m["LocalNetworkRefreshIcon"] = template.HTML(mdi.GetIconByName("refresh"))
+		m["OptionShowTitle"] = options.ShowTitle
+		m["OptionGreetings"] = options.Greetings
+		m["OptionShowDateTime"] = options.ShowDateTime
+		m["OptionShowApps"] = options.ShowApps
+		m["OptionShowFavorites"] = options.ShowFavorites
+		m["OptionShowBookmarks"] = options.ShowBookmarks
+		m["OptionAppsTitle"] = options.AppsTitle
+		m["OptionFavoritesTitle"] = options.FavoritesTitle
+		m["OptionBookmarksTitle"] = options.BookmarksTitle
+		m["OptionBookmarkCategoryColor"] = options.BookmarkCategoryColor
+		m["OptionBookmarkItemColor"] = options.BookmarkItemColor
+		m["OptionHideSettingsButton"] = options.HideSettingsButton
+		m["OptionHideHelpButton"] = options.HideHelpButton
+		m["OptionHideWarningsButton"] = options.HideWarningsButton
+		m["OptionEnableEncryptedLink"] = options.EnableEncryptedLink
+		m["OptionKeepLetterCase"] = options.KeepLetterCase
+		m["OptionIconMode"] = iconMode
+		m["OptionLocale"] = options.Locale
+		m["OptionHomeMaxColumns"] = options.HomeMaxColumns
+		m["OptionHomeMaxWidth"] = options.HomeMaxWidth
+		return nil
+	})
 }
 
-func renderSiteIconOptions() template.HTML {
+var renderSiteIconOptions = sync.OnceValue(func() template.HTML {
 	var b strings.Builder
 	for _, name := range mdi.IconNames() {
 		b.WriteString(`<option value="`)
@@ -265,4 +222,4 @@ func renderSiteIconOptions() template.HTML {
 		b.WriteString(`"></option>`)
 	}
 	return template.HTML(b.String())
-}
+})

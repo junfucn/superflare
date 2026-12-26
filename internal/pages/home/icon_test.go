@@ -10,6 +10,7 @@ import (
 	"github.com/junfuchang/superflare/config/model"
 	"github.com/junfuchang/superflare/internal/fn"
 	"github.com/junfuchang/superflare/internal/resources/mdi"
+	"github.com/junfuchang/superflare/internal/testutil"
 )
 
 func prepareIconTest(t *testing.T) {
@@ -63,8 +64,7 @@ func TestRenderBookmarkIcon_CacheMissMarksFallbackForAsyncSiteFavicon(t *testing
 
 func TestRenderBookmarkIcon_MinimumRequestCacheMissMarksInlineFallbackForAsyncSiteFavicon(t *testing.T) {
 	prepareIconTest(t)
-	mdi.SetRuntimeFlags(model.Flags{EnableMinimumRequest: true})
-	t.Cleanup(func() { mdi.SetRuntimeFlags(model.Flags{}) })
+	testutil.UseRuntimeFlags(t, model.Flags{EnableMinimumRequest: true})
 
 	origFast := getSiteFaviconFast
 	origAssetURL := getSiteFaviconAssetURL

@@ -3,92 +3,87 @@
 }
 
 .bookmark-module .bookmark-group-container h3.bookmark-group-title {
-  color: var(--color-accent);
-  margin-bottom: 10px;
+  color: var(--focus);
+  margin-bottom: 8px;
   font-size: 16px;
-  font-weight: 400;
+  font-weight: 600;
+}
+
+.bookmark-module .bookmark-groups {
+  row-gap: 18px;
 }
 
 .bookmark-module .bookmark-group-container {
-  display: inline-block;
-  width: 23.99%;
+  min-width: 0;
 }
 
-.bookmark-module .bookmark-group-container h3{
+.bookmark-module .bookmark-group-container h3 {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.bookmark-module .bookmark-group-container .bookmark-list {
+.bookmark-list {
   list-style: none;
-  margin: 5px 0;
 }
 
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark {
-  line-height: 2;
-  transition: padding-left 0.25s;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.bookmark-list a.bookmark {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  min-height: 34px;
+  border-radius: 6px;
 }
 
-
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark:hover {
-  padding-left: 10px;
+.bookmark-list a.bookmark:hover .bookmark-label {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark[aria-disabled="true"] {
+.bookmark-list a.bookmark[aria-disabled="true"] {
   cursor: default;
-  opacity: 0.62;
+  opacity: .62;
 }
 
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark[aria-disabled="true"]:hover {
-  padding-left: 0;
-}
-
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark[aria-disabled="true"]:hover .bookmark-label {
+.bookmark-list a.bookmark[aria-disabled="true"] .bookmark-label {
   text-decoration: none;
 }
 
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark[aria-disabled="true"]:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark:hover .bookmark-label {
-  text-decoration: underline;
-}
-
-
-.bookmark-module .bookmark-group-container .bookmark-list a.bookmark img {
-  display: inline-block;
-  flex: 0 0 auto;
+.bookmark :is(img, svg) {
+  flex: none;
   width: 20px;
   height: 20px;
-  color: var(--color-primary);
-  vertical-align: middle;
-}
-.bookmark-module .bookmark-group-container .bookmark svg,
-.bookmark-module .bookmark-group-container .bookmark span {
-  vertical-align: middle;
+  object-fit: contain;
 }
 
-.bookmark-module .bookmark-group-container .bookmark svg {
-  display: inline-block;
-  flex: 0 0 auto;
-  width: 24px;
-}
-
-.bookmark-module .bookmark-group-container .bookmark span.bookmark-label {
-  display: inline-block;
-  min-width: 0;
+.bookmark-label {
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  text-decoration: none;
+}
+
+#container-favorites .bookmark-groups,
+#container-favorites .bookmark-group-container {
+  display: block;
+  width: 100%;
+  columns: auto;
+  margin: 0;
+}
+
+#container-favorites .bookmark-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(150px, calc((100% + 12px) / var(--home-columns, 4) - 12px))), 1fr));
+  gap: 10px 12px;
+}
+
+#container-favorites li {
+  min-width: 0;
+}
+
+#container-favorites .bookmark {
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  border-radius: 8px;
 }
 
 .bookmark-module .bookmark-subdirs {
@@ -100,7 +95,7 @@
 }
 
 .bookmark-module .bookmark-subdir summary {
-  color: var(--color-accent);
+  color: var(--focus);
   cursor: pointer;
   line-height: 1.8;
   list-style: none;
@@ -118,7 +113,7 @@
   display: inline-block;
   width: 14px;
   margin-right: 4px;
-  color: var(--color-accent);
+  color: var(--focus);
 }
 
 .bookmark-module .bookmark-subdir[open] summary::before {
@@ -127,15 +122,14 @@
 
 @media (max-width: 560px) {
   .bookmark-module .bookmark-groups {
-    column-count: 2;
-    column-gap: 18px;
+    display: block;
+    column-count: min(2, var(--home-columns, 4));
   }
 
   .bookmark-module .bookmark-group-container {
     break-inside: avoid;
     display: inline-block;
     width: 100%;
-    float: none;
     margin-bottom: 18px;
     vertical-align: top;
   }

@@ -56,32 +56,17 @@ func Init() {
 }
 
 func InitE() error {
-	initPageInlineStyle()
 	return UpdatePagePalettes()
 }
-
-var _CACHE_PAGE_INLINE_STYLE template.CSS
 
 var CACHE_APP_CURRENT_THEME_PRIMARY_COLOR string
 var _CACHE_PREV_THEME_NAME string
 
 func GetPageInlineStyle() template.CSS {
-	themeCompatMu.RLock()
-	defer themeCompatMu.RUnlock()
-	return _CACHE_PAGE_INLINE_STYLE
-}
-
-func initPageInlineStyle() {
-	var style template.CSS
 	if CurrentAppRuntimeFlags().DebugMode {
-		style = ""
-	} else {
-		style = template.CSS(PAGE_INLINE_STYLE)
+		return ""
 	}
-
-	themeCompatMu.Lock()
-	_CACHE_PAGE_INLINE_STYLE = style
-	themeCompatMu.Unlock()
+	return template.CSS(PAGE_INLINE_STYLE)
 }
 
 var _CACHE_PAGE_BODY_THEME_NAME template.CSS

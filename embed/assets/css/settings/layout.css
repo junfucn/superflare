@@ -4,36 +4,119 @@
   min-height: 100vh;
 }
 
-#page-settings .form-group label,
-#page-settings .form-group select,
-#page-settings .form-group input.btn-submit,
-#page-settings .form-group input.option-input {
+#page-settings .container {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  width: min(100%, 1080px);
+  padding: clamp(20px, 4vw, 48px);
+  overflow-wrap: anywhere;
+}
+
+#page-settings .header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+}
+
+#page-settings h1 {
+  font-size: clamp(24px, 4vw, 30px);
+}
+
+#page-settings .header a,
+#page-settings .help-text a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#page-settings .settings-login-info {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+#page-settings .main-container {
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(22px, 4vw, 44px);
+}
+
+#page-settings .main-container::after {
+  display: none;
+}
+
+#page-settings .setting-group-container {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+#page-settings .footer-container {
+  margin-top: auto;
+  padding-top: 28px;
+  text-align: center;
+  font-size: 13px;
+  opacity: .75;
+}
+
+@media (max-width: 640px) {
+  #page-settings .main-container {
+    flex-direction: column;
+  }
+}
+
+.setting-group-container h2 {
+  font-size: 20px;
+  margin-bottom: 16px;
+}
+
+.setting-group-container form + form {
+  margin-top: 26px;
+}
+
+#page-settings .form-group label {
   display: block;
+  margin: 16px 0 6px;
+  font-weight: 500;
 }
 
-#page-settings .form-group select {
-  margin: 8px 0;
+#page-settings .form-group :is(select, input.option-input, textarea) {
+  display: block;
+  margin: 6px 0;
   width: 100%;
-  border: none;
-  border-radius: 4px;
-  padding: 10px;
-  background-color: var(--color-primary);
-  color: var(--color-background);
+  padding: 10px 12px;
+  font: inherit;
+  line-height: 1.5;
+  background: var(--surface);
+  color: var(--color-primary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
 }
 
-#page-settings .form-group input.option-input {
-  margin: 8px 0;
-  width: 100%;
-  border: none;
-  border-radius: 4px;
-  padding: 10px;
-  background-color: var(--color-primary);
-  color: var(--color-background);
+#page-settings .form-group :is(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: .72;
+}
+
+#page-settings .form-group textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+#page-settings input[type="file"] {
+  max-width: 100%;
 }
 
 #page-settings .form-group .help-text {
-  font-size: 12px;
-  color: var(--color-primary);
+  font-size: 13px;
+  color: var(--muted);
+  margin: 6px 0 12px;
+  line-height: 1.6;
 }
 
 #page-settings .form-error {
@@ -44,124 +127,20 @@
 }
 
 #page-settings .form-group input.btn-submit {
-  padding: 8px 15px;
-  border: 1px solid var(--color-accent);
-  background-color: var(--color-background);
-  color: var(--color-primary);
-  border-radius: 4px;
-}
-
-#page-settings .container {
-  padding: 25px 20px;
-  width: 100%;
-  margin: 0;
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  flex: 1 0 auto;
-}
-
-#page-settings h1 {
-  font-size: 30px;
-}
-
-#page-settings .settings-login-info {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--color-primary);
-  opacity: 0.82;
-}
-
-#page-settings .main-container {
-  margin: 20px 0;
-  position: relative;
-}
-
-#page-settings .footer-container {
-  margin-top: auto;
-  padding-top: 18px;
-}
-
-#page-settings .main-container .setting-group-container {
-  margin-left: 110px;
-}
-
-@media (min-width: 1201px) {
-  #page-settings.pageview .container {
-    width: 90%;
-    padding: 50px 250px;
-    margin: 0 auto;
-  }
-}
-
-@media (max-width: 1200px) {
-  #page-settings.pageview .container {
-    width: 90%;
-    margin: 0 auto;
-  }
-}
-
-@media (max-width: 768px) {
-  #page-settings.pageview .container {
-    width: 90%;
-    padding: 20px;
-    margin: 0 auto;
-  }
-}
-
-@media (max-width: 640px) {
-  #page-settings .main-container .setting-group-container {
-    margin-left: 0;
-  }
-}
-
-@media (max-width: 375px) {
-  #page-settings.pageview .container {
-    width: 100%;
-    padding: 20px;
-    margin: 0 auto;
-  }
-}
-
-.setting-group-container h2 {
-  margin-bottom: 10px;
-}
-
-.setting-group-container .form-group .help-text {
-  margin-bottom: 12px;
-  text-decoration: underline;
-  font-style: italic;
-  opacity: 0.8;
-}
-
-.setting-group-container .form-group input.btn-submit {
-  margin-top: 20px;
-  margin-bottom: 20px;
-}
-
-#page-settings .form-group label {
-  margin-top: 12px;
-  margin-bottom: 6px;
-}
-
-#page-settings .form-group select,
-#page-settings .form-group input.option-input {
-  margin-top: 6px;
-  margin-bottom: 6px;
-}
-
-#page-settings .form-group textarea {
-  resize: none;
-  width: 100%;
-  height: 80px;
-  border: none;
-  border-radius: 4px;
-  padding: 10px;
-  background-color: var(--color-primary);
+  display: block;
+  margin: 22px 0;
+  padding: 10px 22px;
+  border: 0;
+  background: var(--focus);
   color: var(--color-background);
-  margin-top: 6px;
-  margin-bottom: 6px;
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#page-settings .form-group input.btn-submit:hover {
+  background: var(--color-primary);
 }
 
 #page-settings .form-about p {
@@ -182,4 +161,25 @@
 }
 #page-settings .form-about hr {
   margin: 10px 0;
+}
+
+.settings-render-warnings {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 18px;
+}
+.settings-render-warning,
+.settings-save-notice {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 36%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-background) 78%, var(--color-accent) 22%);
+  color: var(--color-primary);
+  line-height: 1.5;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
+.settings-save-notice {
+  margin: 0 0 18px;
+  border-color: color-mix(in srgb, var(--color-primary) 26%, transparent);
+  background: color-mix(in srgb, var(--color-background) 93%, var(--color-primary));
 }

@@ -110,7 +110,7 @@ func NewRouter(appFlags *model.Flags) (http.Handler, error) {
 	}
 
 	if appFlags != nil {
-		define.StoreAppRuntimeFlags(effectiveFlags, effectiveFlags, effectiveFlags)
+		define.StoreAppRuntimeCurrentFlags(effectiveFlags)
 		auth.StoreLoginRuntimeConfigFromFlags(effectiveFlags)
 	}
 	if replacedDefaultCookieSecret {
@@ -123,15 +123,6 @@ func NewRouter(appFlags *model.Flags) (http.Handler, error) {
 	if err := data.EnsureLocalNetworkIdentity(); err != nil {
 		return nil, fmt.Errorf("initialize local network identity: %w", err)
 	}
-
-	assets.SetRuntimeFlags(effectiveFlags)
-	templates.SetRuntimeFlags(effectiveFlags)
-	mdi.SetRuntimeFlags(effectiveFlags)
-	editor.SetRuntimeFlags(effectiveFlags)
-	home.StoreRuntimeFlags(effectiveFlags)
-	home.SetHelpRuntimeFlags(effectiveFlags)
-	guide.SetRuntimeFlags(effectiveFlags)
-	seo.SetRuntimeFlags(effectiveFlags)
 
 	e := echo.New()
 	trustedProxies, _ := netutil.ParseTrustedProxies(effectiveFlags.TrustedProxies)
@@ -154,7 +145,6 @@ func NewRouter(appFlags *model.Flags) (http.Handler, error) {
 	if err := templates.RegisterRouting(e); err != nil {
 		return nil, fmt.Errorf("initialize templates: %w", err)
 	}
-	settings.SetRuntimeFlags(effectiveFlags)
 	assets.RegisterRouting(e)
 	health.RegisterRouting(e)
 	localnetwork.RegisterRouting(e)

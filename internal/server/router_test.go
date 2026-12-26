@@ -185,6 +185,31 @@ func TestNewRouter_SettingsThemeRequiresLoginAndLoadsAfterLogin(t *testing.T) {
 	assert.Contains(t, recTheme.Body.String(), "data-color-picker")
 }
 
+func TestSettingsOnlyLoadColorPickerWithColorFields(t *testing.T) {
+	withRouterTestWorkingDir(t)
+	flags := newTestFlags(true, "DEFAULT", true)
+	handler, err := NewRouter(&flags)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		path       string
+		wantPicker bool
+	}{
+		{define.SettingPages.Theme.Path, true},
+		{define.SettingPages.Appearance.Path, true},
+		{define.SettingPages.Search.Path, false},
+		{define.SettingPages.Others.Path, false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+			body := rec.Body.String()
+			assert.Equal(t, tc.wantPicker, strings.Contains(body, `data-color-picker="true"`))
+			assert.Equal(t, tc.wantPicker, strings.Contains(body, `function mountColorPickers()`))
+		})
+	}
+}
+
 func TestNewRouter_LoginDisabledHidesLoginConfigAndPortsEntry(t *testing.T) {
 	withRouterTestWorkingDir(t)
 
