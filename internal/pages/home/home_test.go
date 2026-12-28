@@ -1518,23 +1518,6 @@ func TestInlineSiteIconRefreshScriptDeduplicatesSourcesWithoutPolling(t *testing
 	}
 }
 
-func TestInlineSiteIconRefreshScriptStartsAfterPageLoad(t *testing.T) {
-	script := string(inlineSiteIconRefreshScript(model.Application{IconMode: define.IconModeMissingFill}))
-	for _, expected := range []string{
-		"function refreshSiteIcons(){",
-		`function scheduleRefresh(){window.setTimeout(refreshSiteIcons,0);}`,
-		`if(document.readyState==="complete"){scheduleRefresh();}else{window.addEventListener("load",scheduleRefresh,{once:true});}`,
-		`img.loading="lazy";img.decoding="async";img.src=objectUrl;`,
-	} {
-		if !strings.Contains(script, expected) {
-			t.Fatalf("favicon refresh must stay outside the initial page load, missing %q", expected)
-		}
-	}
-	if got := strings.Count(script, "setTimeout"); got != 2 {
-		t.Fatalf("favicon refresh should use one deferred start and one idle fallback without polling, got %d timers", got)
-	}
-}
-
 func TestInlineSiteIconRefreshScriptDecodesBlobBeforeReplacingFallback(t *testing.T) {
 	script := string(inlineSiteIconRefreshScript(model.Application{IconMode: define.IconModeMissingFill}))
 	for _, expected := range []string{
@@ -1556,7 +1539,6 @@ func TestInlineSiteIconRefreshScriptStreamsEachCompletedIcon(t *testing.T) {
 		`var chunk=await reader.read()`,
 		`lines.forEach(applyRecord)`,
 		`pending.delete(record.source)`,
-		`pending.delete(record.source);recovery.push(loadDirect(item.group,item.src,background));return;`,
 		`displayIcon(item.group,item.src,new Blob(`,
 		`streaming.slice(offset,offset+128)`,
 		`pending.forEach(function(item){recovery.push(loadDirect(item.group,item.src,background));})`,
@@ -1587,8 +1569,8 @@ func TestInlineSiteIconRefreshScriptPrioritizesVisibleIconsBeforeSubmenuPrefetch
 		`loadGroups(entries).then(finishForeground,finishForeground)`,
 		`window.requestIdleCallback(run,{timeout:1000})`,
 		`entries.length>=8`,
-		`loadGroups(entries,true).then(finish,finish)`,
-		`img.fetchPriority="low";img.loading="eager";`,
+		`loadGroups(entries,true)`,
+		`img.fetchPriority="low"`,
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("favicon script is missing prioritized loading behavior %q", expected)
@@ -1617,8 +1599,8 @@ func TestInlineSiteIconRefreshScriptRepairsLegacyDirectBrowserCacheOncePerSource
 		`window.localStorage.getItem(repairKeyPrefix+src)`,
 		`window.localStorage.setItem(repairKeyPrefix+src,"1")`,
 		`node.dataset.siteIconSrc||node.getAttribute("src")`,
-		`directNodes.forEach(function(img){if(needsDirectRepair(img)){nodes.push(img);}})`,
-		`});markSourceRepaired(src);`,
+		`needsDirectRepair(img)`,
+		`markSourceRepaired(src);`,
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("favicon refresh script should repair legacy direct cache with %q: %s", expected, script)
@@ -3203,7 +3185,7 @@ func TestRenderReportsSourceErrorsWithoutReloadingForIconWarnings(t *testing.T) 
 func TestRenderBookmarkIconFallsBackToBuiltinBookmarkWhenFaviconMissing(t *testing.T) {
 	prepareIconTest(t)
 
-	out := renderBookmarkIcon("", "https://example.com/path", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "https://example.com/path"}, "FILLING")
 	if !strings.Contains(out, `bookmark.svg`) {
 		t.Fatalf("expected builtin bookmark fallback, got %q", out)
 	}

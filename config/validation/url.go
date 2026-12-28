@@ -29,6 +29,14 @@ func IsSafeNavigationURL(raw string) bool {
 	}
 }
 
+// SiteFaviconURL keeps only the configured site's scheme and host.
+func SiteFaviconURL(u *url.URL) string {
+	if u.Hostname() == "" || u.Scheme == "" {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/favicon.ico"}).String()
+}
+
 // IsValidHTTPURL rejects malformed destinations, credentials and invalid ports.
 func IsValidHTTPURL(raw string) bool {
 	if raw == "" || strings.IndexFunc(raw, func(char rune) bool { return unicode.IsSpace(char) || unicode.IsControl(char) }) >= 0 || strings.Contains(raw, `\`) {

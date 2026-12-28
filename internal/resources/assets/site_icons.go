@@ -55,7 +55,7 @@ func serveSiteFaviconStream(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, "icon configuration unavailable")
 	}
 	for source := range sources {
-		if _, ok := allowed[source]; !ok {
+		if !allowed(source) {
 			return echo.NewHTTPError(http.StatusForbidden, "site favicon source is not configured or visible")
 		}
 	}

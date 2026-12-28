@@ -439,6 +439,16 @@ func TestSiteIconProxyCacheHitServesCachedData(t *testing.T) {
 	if got := conditionalRec.Header().Get(siteIconStateHeader); got != "cached" {
 		t.Fatalf("conditional site icon state = %q, want cached", got)
 	}
+
+	updated := strings.Replace(string(cachedSVG), `width="16"`, `width="8"`, 1)
+	if err := os.WriteFile(cacheFile, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+	changed := httptest.NewRecorder()
+	e.ServeHTTP(changed, conditionalReq)
+	if changed.Code != http.StatusOK || changed.Body.String() != updated || changed.Header().Get("ETag") == etag {
+		t.Fatalf("changed favicon reused stale validator: %d %s", changed.Code, changed.Header().Get("ETag"))
+	}
 }
 
 func setupAssetsConfigDir(t *testing.T) string {

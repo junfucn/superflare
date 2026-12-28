@@ -26,9 +26,31 @@ func prepareIconTest(t *testing.T) {
 
 func TestRenderBookmarkIcon_EmptyIconUsesSiteFaviconInFillingMode(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("", "https://example.com/path?q=1", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "https://example.com/path?q=1"}, "FILLING")
 	if !strings.Contains(out, `/assets/mdi/`) || !strings.Contains(out, `bookmark.svg`) {
 		t.Fatalf("empty bookmark icon should return builtin bookmark icon before cache is ready, got %q", out)
+	}
+}
+
+func TestOnlyPublicStaticHTTPSBookmarksOfferOriginIcons(t *testing.T) {
+	prepareIconTest(t)
+	links := []model.Bookmark{
+		{URL: "https://public.sample.net/path?q=1"},
+		{URL: "https://private.sample.net", Private: true},
+		{URL: "https://{hostname}/"},
+		{URL: "https://public.sample.net/{host}"},
+		{URL: "https://nas.local/"},
+		{URL: "https://192.168.1.2/"},
+		{URL: "http://public.sample.net/"},
+		{URL: "https://public.sample.net:8443/"},
+		{URL: "https://name@public.sample.net/"},
+		{URL: "https://public.sample.net/", Icon: "git"},
+	}
+	items := visibleItems(links, "", &fn.DynamicURL{Hostname: "dynamic.sample.net"}, true, false)
+	for i, item := range items {
+		if got := strings.Contains(renderBookmarkIcon(item, "FILLING"), `data-site-icon-origin="1"`); got != (i == 0) {
+			t.Errorf("item %d: origin loading = %v", i, got)
+		}
 	}
 }
 
@@ -50,7 +72,7 @@ func TestRenderBookmarkIcon_CacheMissMarksFallbackForAsyncSiteFavicon(t *testing
 		getSiteFaviconAssetURL = origAssetURL
 	}()
 
-	out := renderBookmarkIcon("", "https://example.com/path", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "https://example.com/path"}, "FILLING")
 	if !strings.Contains(out, `bookmark.svg`) {
 		t.Fatalf("cache miss should still render builtin bookmark fallback, got %q", out)
 	}
@@ -79,7 +101,7 @@ func TestRenderBookmarkIcon_MinimumRequestCacheMissMarksInlineFallbackForAsyncSi
 		getSiteFaviconAssetURL = origAssetURL
 	}()
 
-	out := renderBookmarkIcon("", "https://example.com/path", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "https://example.com/path"}, "FILLING")
 	if !strings.HasPrefix(out, "<svg ") {
 		t.Fatalf("minimum request cache miss should keep inline svg fallback, got %q", out)
 	}
@@ -109,7 +131,7 @@ func TestRenderBookmarkIcon_CacheHitRendersDirectlyWithoutAsyncFallback(t *testi
 		t.Fatalf("WriteFile cache: %v", err)
 	}
 
-	out := renderBookmarkIcon("", "https://example.com/path", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "https://example.com/path"}, "FILLING")
 	if !strings.Contains(out, `src="/assets/site-icons?src=https%3A%2F%2Fexample.com%2Ffavicon.ico"`) {
 		t.Fatalf("cached favicon should render directly from the validated cache, got %q", out)
 	}
@@ -149,7 +171,7 @@ func TestRenderBookmarkIcon_InvalidCacheKeepsAsyncFallback(t *testing.T) {
 		t.Fatalf("WriteFile cache: %v", err)
 	}
 
-	out := renderBookmarkIcon("", "https://example.com/path", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "https://example.com/path"}, "FILLING")
 	if !strings.Contains(out, `data-site-icon-src="/assets/site-icons?src=https%3A%2F%2Fexample.com%2Ffavicon.ico"`) {
 		t.Fatalf("invalid cache should keep the asynchronous favicon path, got %q", out)
 	}
@@ -161,7 +183,7 @@ func TestRenderBookmarkIcon_InvalidCacheKeepsAsyncFallback(t *testing.T) {
 func TestRenderBookmarkIcon_ExplicitImageWins(t *testing.T) {
 	prepareIconTest(t)
 	const icon = "https://cdn.example.com/icon.png"
-	out := renderBookmarkIcon(icon, "https://example.com/path", "DEFAULT")
+	out := renderBookmarkIcon(model.Bookmark{Icon: icon, URL: "https://example.com/path"}, "DEFAULT")
 	if !strings.Contains(out, `src="https://cdn.example.com/icon.png"`) {
 		t.Fatalf("explicit image icon should be used, got %q", out)
 	}
@@ -177,7 +199,7 @@ func TestRenderBookmarkIcon_ExplicitImageWins(t *testing.T) {
 
 func TestRenderBookmarkIcon_BuiltinImageDoesNotBlockPageLoad(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("git", "https://example.com/path", "DEFAULT")
+	out := renderBookmarkIcon(model.Bookmark{Icon: "git", URL: "https://example.com/path"}, "DEFAULT")
 	if !strings.Contains(out, `src="/assets/mdi/blackboard-git.svg"`) || !strings.Contains(out, `loading="lazy"`) {
 		t.Fatalf("builtin image icon should retain its source without blocking page load, got %q", out)
 	}
@@ -185,7 +207,7 @@ func TestRenderBookmarkIcon_BuiltinImageDoesNotBlockPageLoad(t *testing.T) {
 
 func TestRenderBookmarkIcon_InvalidMDIIconFallsBackToSiteFavicon(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("definitely-not-a-real-mdi-icon", "https://example.com/path", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{Icon: "definitely-not-a-real-mdi-icon", URL: "https://example.com/path"}, "FILLING")
 	if !strings.Contains(out, `/assets/mdi/`) || !strings.Contains(out, `bookmark.svg`) {
 		t.Fatalf("invalid mdi icon should fall back to builtin bookmark icon before cache is ready, got %q", out)
 	}
@@ -193,7 +215,7 @@ func TestRenderBookmarkIcon_InvalidMDIIconFallsBackToSiteFavicon(t *testing.T) {
 
 func TestRenderBookmarkIcon_InvalidURLFallsBackToBuiltinIconInFillingMode(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("", "not-a-valid-url", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "not-a-valid-url"}, "FILLING")
 	if !strings.Contains(out, `/assets/mdi/`) {
 		t.Fatalf("filling mode should fall back to builtin icon when favicon fetch fails, got %q", out)
 	}
@@ -204,7 +226,7 @@ func TestRenderBookmarkIcon_InvalidURLFallsBackToBuiltinIconInFillingMode(t *tes
 
 func TestRenderBookmarkIcon_LocalURLFallsBackToBuiltinIconInFillingModeOnCacheMiss(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("", "http://192.168.0.250:65530", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{URL: "http://192.168.0.250:65530"}, "FILLING")
 	if !strings.Contains(out, `/assets/mdi/`) {
 		t.Fatalf("local network favicon cache miss should still fall back to builtin icon, got %q", out)
 	}
@@ -215,7 +237,7 @@ func TestRenderBookmarkIcon_LocalURLFallsBackToBuiltinIconInFillingModeOnCacheMi
 
 func TestRenderBookmarkIcon_InvalidExplicitIconFallsBackToBuiltinIconInFillingMode(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("definitely-not-a-real-mdi-icon", "not-a-valid-url", "FILLING")
+	out := renderBookmarkIcon(model.Bookmark{Icon: "definitely-not-a-real-mdi-icon", URL: "not-a-valid-url"}, "FILLING")
 	if !strings.Contains(out, `/assets/mdi/`) {
 		t.Fatalf("invalid explicit icon should fall back to builtin icon in filling mode, got %q", out)
 	}
@@ -226,7 +248,7 @@ func TestRenderBookmarkIcon_InvalidExplicitIconFallsBackToBuiltinIconInFillingMo
 
 func TestRenderBookmarkIcon_DefaultModeKeepsEmptyIconBlank(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("", "https://example.com/path?q=1", "DEFAULT")
+	out := renderBookmarkIcon(model.Bookmark{URL: "https://example.com/path?q=1"}, "DEFAULT")
 	if out != "" {
 		t.Fatalf("default mode should keep empty icon blank, got %q", out)
 	}
@@ -234,7 +256,7 @@ func TestRenderBookmarkIcon_DefaultModeKeepsEmptyIconBlank(t *testing.T) {
 
 func TestRenderBookmarkIcon_DefaultModeFallsBackForInvalidIcon(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("definitely-not-a-real-mdi-icon", "https://example.com/path", "DEFAULT")
+	out := renderBookmarkIcon(model.Bookmark{Icon: "definitely-not-a-real-mdi-icon", URL: "https://example.com/path"}, "DEFAULT")
 	if !strings.Contains(out, `/assets/mdi/`) || !strings.Contains(out, `bookmark.svg`) {
 		t.Fatalf("default mode should fall back to builtin bookmark icon for invalid icon names, got %q", out)
 	}
@@ -242,7 +264,7 @@ func TestRenderBookmarkIcon_DefaultModeFallsBackForInvalidIcon(t *testing.T) {
 
 func TestRenderBookmarkIcon_NoneModeHidesExplicitImageIcon(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("https://cdn.example.com/icon.png", "https://example.com/path", "NONE")
+	out := renderBookmarkIcon(model.Bookmark{Icon: "https://cdn.example.com/icon.png", URL: "https://example.com/path"}, "NONE")
 	if out != "" {
 		t.Fatalf("none mode should hide all icons, got %q", out)
 	}
@@ -250,7 +272,7 @@ func TestRenderBookmarkIcon_NoneModeHidesExplicitImageIcon(t *testing.T) {
 
 func TestRenderBookmarkIcon_NoneModeHidesBuiltInIcon(t *testing.T) {
 	prepareIconTest(t)
-	out := renderBookmarkIcon("git", "https://example.com/path", "NONE")
+	out := renderBookmarkIcon(model.Bookmark{Icon: "git", URL: "https://example.com/path"}, "NONE")
 	if out != "" {
 		t.Fatalf("none mode should hide built-in icons, got %q", out)
 	}

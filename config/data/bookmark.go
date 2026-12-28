@@ -3,12 +3,14 @@ package data
 import (
 	"fmt"
 	"log"
+	"net/url"
 	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v2"
 
 	"github.com/junfuchang/superflare/config/model"
+	"github.com/junfuchang/superflare/config/validation"
 )
 
 func initBookmarksLocked(filePath string, isFavorite bool) (result model.Bookmarks, err error) {
@@ -53,8 +55,13 @@ func saveBookmarksToYamlFile(name string, data model.Bookmarks, isFavorite bool)
 	return nil
 }
 
-func loadBookmarksFromYamlFile(name string, isFavorite bool) (model.Bookmarks, error) {
-	var result model.Bookmarks
+type bookmarkSnapshot struct {
+	bookmarks   model.Bookmarks
+	publicIcons map[string]bool // Absent: unconfigured; false: private references only.
+}
+
+func loadBookmarkSnapshot(name string, isFavorite bool) (bookmarkSnapshot, error) {
+	var result bookmarkSnapshot
 	filePath, err := configPath(name)
 	if err != nil {
 		return result, err
@@ -68,26 +75,57 @@ func loadBookmarksFromYamlFile(name string, isFavorite bool) (model.Bookmarks, e
 		return result, fmt.Errorf("bookmarks config %s is missing", name)
 	}
 
-	kind := "bookmarks"
-	if isFavorite {
-		kind = "apps"
-	}
-	result, err = readParsedFileCached(filePath, kind, func(raw []byte) (model.Bookmarks, error) {
-		var snapshot model.Bookmarks
-		if err := yaml.Unmarshal(raw, &snapshot); err != nil {
+	return readParsedFileCached(filePath, name, func(raw []byte) (bookmarkSnapshot, error) {
+		var snapshot bookmarkSnapshot
+		if err := yaml.Unmarshal(raw, &snapshot.bookmarks); err != nil {
 			return snapshot, fmt.Errorf("parse bookmarks config %s failed: %w", name, err)
 		}
-		if err := validateBookmarks(snapshot, isFavorite); err != nil {
+		if err := validateBookmarks(snapshot.bookmarks, isFavorite); err != nil {
 			return snapshot, err
 		}
+		// Index configured URLs only, before any request-derived substitutions.
+		icons := make(map[string]bool, len(snapshot.bookmarks.Items))
+		for _, item := range snapshot.bookmarks.Items {
+			if u, err := url.Parse(strings.TrimSpace(item.URL)); err == nil {
+				if src := validation.SiteFaviconURL(u); src != "" {
+					icons[src] = icons[src] || !item.Private
+				}
+			}
+			if src := strings.TrimSpace(item.Icon); strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+				icons[src] = icons[src] || !item.Private
+			}
+		}
+		snapshot.publicIcons = icons
 		return snapshot, nil
 	})
+}
+
+func loadBookmarksFromYamlFile(name string, isFavorite bool) (model.Bookmarks, error) {
+	snapshot, err := loadBookmarkSnapshot(name, isFavorite)
 	if err != nil {
-		return result, err
+		return model.Bookmarks{}, err
 	}
+	result := snapshot.bookmarks
 	result.Categories = slices.Clone(result.Categories)
 	result.Items = slices.Clone(result.Items)
 	return result, nil
+}
+
+// LoadSiteIconSources shares the immutable file indexes, never the visitor's permissions.
+func LoadSiteIconSources(canViewPrivate bool) (func(string) bool, error) {
+	apps, err := loadBookmarkSnapshot("apps", true)
+	if err != nil {
+		return nil, err
+	}
+	bookmarks, err := loadBookmarkSnapshot("bookmarks", false)
+	if err != nil {
+		return nil, err
+	}
+	return func(src string) bool {
+		appPublic, app := apps.publicIcons[src]
+		bookmarkPublic, bookmark := bookmarks.publicIcons[src]
+		return appPublic || bookmarkPublic || canViewPrivate && (app || bookmark)
+	}, nil
 }
 
 func loadBookmarksFromRaw(raw []byte, isFavorite bool) (model.Bookmarks, error) {

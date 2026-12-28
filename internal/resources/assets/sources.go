@@ -8,34 +8,11 @@ import (
 
 	"github.com/junfuchang/superflare/config/data"
 	"github.com/junfuchang/superflare/internal/auth"
-	"github.com/junfuchang/superflare/internal/fn"
 )
 
-// Only operator-configured sources may cause network requests. Do not expand
-// request-derived URL placeholders here: Host and forwarded headers are untrusted.
-func allowedSiteIconSources(c *echo.Context) (map[string]struct{}, error) {
-	apps, err := data.LoadFavoriteBookmarks()
-	if err != nil {
-		return nil, err
-	}
-	bookmarks, err := data.LoadNormalBookmarks()
-	if err != nil {
-		return nil, err
-	}
+func allowedSiteIconSources(c *echo.Context) (func(string) bool, error) {
 	canViewPrivate := auth.IsLoginDisabled(c) || auth.ResolveLoginDisplayStateForView(c).ShowLoginInfo
-	sources := make(map[string]struct{})
-	for _, item := range append(apps.Items, bookmarks.Items...) {
-		if item.Private && !canViewPrivate {
-			continue
-		}
-		if source := fn.GetSiteFaviconURL(item.URL); source != "" {
-			sources[source] = struct{}{}
-		}
-		if source := strings.TrimSpace(item.Icon); strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
-			sources[source] = struct{}{}
-		}
-	}
-	return sources, nil
+	return data.LoadSiteIconSources(canViewPrivate)
 }
 
 func requireConfiguredBackground(c *echo.Context, source string) error {

@@ -20,7 +20,12 @@ function icon(host, options = {}) {
     top: options.top ?? 100,
     details: options.details,
     modal: options.modal,
-    dataset: options.direct ? { siteIconDirect: "1", siteIconFallbackSrc: "/assets/mdi/blackboard-bookmark.svg" } : options.nativeSrc ? (options.fallback ? { siteIconFallbackSrc: options.fallback } : {}) : { siteIconSrc: `/assets/site-icons?src=${encodeURIComponent(`https://${host}/favicon.ico`)}` },
+    dataset: {
+      ...(options.origin ? { siteIconOrigin: "1" } : {}),
+      ...(options.direct ? { siteIconDirect: "1", siteIconFallbackSrc: "/assets/mdi/blackboard-bookmark.svg" } :
+        options.nativeSrc ? (options.fallback ? { siteIconFallbackSrc: options.fallback } : {}) :
+          { siteIconSrc: `/assets/site-icons?src=${encodeURIComponent(`https://${host}/favicon.ico`)}` })
+    },
     hasAttribute(name) {
       return (name === "data-site-icon-src" && !options.nativeSrc) ||
         (name === "data-site-icon-direct" && !!this.dataset.siteIconDirect) ||
@@ -56,7 +61,8 @@ function icon(host, options = {}) {
 
 function runtime(nodes, { observe = true, complete = false, idle = true, deferDecode = false, resources = [] } = {}) {
   const listeners = { window: new Map(), document: new Map() };
-  const timers = [];
+  const timers = new Map();
+  const origins = [];
   const frames = [];
   const requests = [];
   let imageScans = 0;
@@ -85,7 +91,8 @@ function runtime(nodes, { observe = true, complete = false, idle = true, deferDe
     },
     performance: { getEntriesByName(name) { return resources.filter((resource) => resource.name === name); } },
     addEventListener: (name, callback) => listen("window", name, callback),
-    setTimeout: (callback) => timers.push(callback),
+    setTimeout(callback, ms) { timers.set(callback, ms); return callback; },
+    clearTimeout(callback) { timers.delete(callback); },
     requestAnimationFrame: (callback) => frames.push(callback)
   };
   if (idle) window.requestIdleCallback = (callback) => idleCallbacks.push(callback);
@@ -110,7 +117,11 @@ function runtime(nodes, { observe = true, complete = false, idle = true, deferDe
     addEventListener: (name, callback) => listen("document", name, callback)
   };
   class ProbeImage {
-    decode() { return deferDecode ? new Promise((resolve) => decodes.push(resolve)) : Promise.resolve(); }
+    removeAttribute(name) { if (name === "src") this.src = ""; }
+    decode() {
+      if (this.src.startsWith("https:")) return new Promise((resolve, reject) => origins.push({ image: this, resolve, reject }));
+      return deferDecode ? new Promise((resolve) => decodes.push(resolve)) : Promise.resolve();
+    }
   }
   vm.runInNewContext(script, {
     document, window, fetch, URL, Map, Set, Promise, Blob, Uint8Array, TextDecoder, atob,
@@ -121,26 +132,33 @@ function runtime(nodes, { observe = true, complete = false, idle = true, deferDe
     for (let i = 0; i < 20; i++) await Promise.resolve();
   }
   return {
-    window, requests, dispatch, settle,
+    window, requests, dispatch, settle, origins,
     get imageScans() { return imageScans; },
     get repairedSources() { return repairedSources; },
     get observer() { return observer; },
-    async idle() {
-      const callback = idleCallbacks.shift() || timers.shift();
-      if (callback) callback();
+    async advance(ms) {
+      for (const [callback, delay] of [...timers]) {
+        if (delay > ms) timers.set(callback, delay - ms);
+        else if (timers.delete(callback)) callback();
+      }
       await settle();
+    },
+    async idle() {
+      const callback = idleCallbacks.shift();
+      if (callback) callback();
+      await this.advance(0);
     },
     async decodeAll() {
       while (decodes.length) decodes.shift()();
       await settle();
     },
-    async completeRequest(index) {
+    async completeRequest(index, responseRecords) {
       const request = requests[index];
       if (request.url === "/assets/site-icons/stream") {
-        const records = JSON.parse(request.options.body).sources.map((source) => JSON.stringify({
+        const records = (responseRecords ?? JSON.parse(request.options.body).sources.map((source) => ({
           source, contentType: "image/svg+xml",
           data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString("base64")
-        })).join("\n") + "\n";
+        }))).map(record => JSON.stringify(record)).join("\n") + "\n";
         let read = false;
         request.resolve({
           ok: true,
@@ -160,19 +178,165 @@ function runtime(nodes, { observe = true, complete = false, idle = true, deferDe
     },
     start() {
       assert.equal(requests.length, 0);
-      if (!complete) {
-        assert.equal(timers.length, 0);
-        dispatch("window", "load");
-      }
-      assert.equal(requests.length, 0);
-      assert.equal(timers.length, 1);
-      timers.shift()();
+      if (!complete) dispatch("document", "DOMContentLoaded");
     },
     sources() {
       return requests.filter((request) => request.options.body).flatMap((request) => JSON.parse(request.options.body).sources);
     }
   };
 }
+
+test("first screen starts at DOM ready even with a pending background", async () => {
+  const run = runtime([icon("first.example"), icon("background", { nativeSrc: "/background", pending: true })]);
+  run.start();
+  await run.settle();
+  assert.deepEqual(run.sources(), ["https://first.example/favicon.ico"]);
+});
+
+test("a failed record keeps its placeholder; only missing stream results need a GET", async () => {
+  const failed = icon("failed.example");
+  const missing = icon("missing.example");
+  const run = runtime([failed, missing]);
+  run.start();
+  await run.settle();
+  await run.completeRequest(0, [{ source: run.sources()[0] }]);
+  assert.deepEqual(run.requests.slice(1).map(r => r.url), [missing.dataset.siteIconSrc]);
+  assert.equal(failed.dataset.siteIconDone, undefined);
+});
+
+test("an origin can win a stalled visible stream without being overwritten", async () => {
+  const first = icon("slow.sample.net", { origin: true });
+  const copy = icon("slow.sample.net", { origin: true });
+  const run = runtime([first, copy]);
+  run.start();
+  await run.settle();
+  await run.advance(399);
+  assert.equal(run.origins.length, 0);
+  await run.advance(1);
+  assert.equal(run.origins.length, 1);
+  const probe = run.origins[0];
+  assert.equal(probe.image.referrerPolicy, "no-referrer");
+  assert.equal(probe.image.src, "https://slow.sample.net/favicon.ico");
+  probe.resolve();
+  await run.settle();
+  assert.equal(first.src, probe.image.src);
+  assert.equal(copy.src, first.src);
+  await run.completeRequest(0);
+  assert.equal(first.src, probe.image.src);
+});
+
+test("a proxy failure does not cancel an already running origin request", async () => {
+  for (const direct of [false, true]) {
+    const src = "/assets/site-icons?src=https%3A%2F%2Fslow.sample.net%2Ffavicon.ico";
+    const item = icon("slow.sample.net", { origin: true, direct, nativeSrc: direct ? src : undefined, pending: direct });
+    const run = runtime([item]);
+    run.start();
+    await run.settle();
+    await run.advance(400);
+    if (direct) item.failLoad();
+    else await run.completeRequest(0, [{ source: run.sources()[0] }]);
+    await run.settle();
+    run.origins[0].resolve();
+    await run.settle();
+    assert.equal(item.src, "https://slow.sample.net/favicon.ico");
+    assert.equal(run.requests.length, direct ? 0 : 1);
+  }
+});
+
+test("a pending cached image also gets an origin race, even after its one-time repair", async () => {
+  const src = "/assets/site-icons?src=https%3A%2F%2Fslow.sample.net%2Ffavicon.ico";
+  const cached = icon("slow.sample.net", { origin: true, direct: true, nativeSrc: src, pending: true });
+  const run = runtime([cached]);
+  run.repairedSources.add(`superflare.site-icon.primary-favicon:${src}`);
+  run.start();
+  await run.settle();
+  await run.advance(500);
+  run.origins[0].resolve();
+  await run.settle();
+  assert.equal(cached.src, "https://slow.sample.net/favicon.ico");
+  cached.finishLoad();
+  await run.settle();
+  assert.equal(run.requests.length, 0);
+});
+
+test("scrolling to a native favicon that already failed keeps the fallback without retrying", async () => {
+  const item = icon("slow.sample.net", {
+    origin: true, direct: true, pending: true, top: 2000,
+    nativeSrc: "/assets/site-icons?src=https%3A%2F%2Fslow.sample.net%2Ffavicon.ico"
+  });
+  const run = runtime([item]);
+  run.start();
+  item.failLoad();
+  item.top = 100;
+  run.observer.intersect([item]);
+  await run.settle();
+  await run.advance(500);
+  assert.equal(item.src, item.dataset.siteIconFallbackSrc);
+  assert.equal(run.requests.length, 0);
+  assert.equal(run.origins.length, 0);
+});
+
+test("fast, hidden, unapproved and abandoned icons never start origin requests", async () => {
+  const run = runtime([icon("a.sample.net", { origin: true }), icon("b.sample.net", { origin: true, details: { open: false } })]);
+  run.start();
+  await run.settle();
+  await run.completeRequest(0);
+  await run.idle();
+  await run.advance(1000);
+  assert.equal(run.origins.length, 0);
+  const other = runtime([
+    icon("private.sample.net"),
+    icon("private.sample.net", { origin: true, details: { open: false } }),
+    icon("c.sample.net", { origin: true, top: 850 })
+  ]);
+  other.start();
+  await other.settle();
+  await other.advance(1000);
+  assert.equal(other.origins.length, 0);
+  const failure = runtime([icon("failed.sample.net", { origin: true })]);
+  failure.start();
+  await failure.settle();
+  await failure.completeRequest(0, [{ source: failure.sources()[0] }]);
+  await failure.advance(500);
+  assert.equal(failure.origins.length, 0);
+  const leaving = runtime([icon("left.sample.net", { origin: true })]);
+  leaving.start();
+  await leaving.settle();
+  leaving.dispatch("window", "pagehide");
+  await leaving.advance(1000);
+  assert.equal(leaving.origins.length, 0);
+});
+
+test("failed or slower origins never replace a working proxy image", async () => {
+  for (const failed of [true, false]) {
+    const item = icon("a.sample.net", { origin: true });
+    const run = runtime([item]);
+    run.start();
+    await run.settle();
+    await run.advance(500);
+    if (failed) run.origins[0].reject(new Error("bad icon"));
+    await run.completeRequest(0);
+    run.origins[0].resolve();
+    await run.settle();
+    assert.match(item.src, /^blob:/);
+  }
+});
+
+test("hidden native images share the eight-icon budget and wait for completion", async () => {
+  const details = { open: false };
+  const children = Array.from({ length: 9 }, (_, i) => icon("cdn", { details, nativeSrc: `https://cdn.example/${i}.png`, pending: true }));
+  const run = runtime([icon("stream.example", { details }), ...children]);
+  run.start();
+  await run.idle();
+  assert.equal(run.sources().length, 1);
+  await run.completeRequest(0);
+  await run.idle();
+  assert.equal(children.filter(child => child.loading === "eager").length, 7);
+  children.slice(0, 7).forEach(child => child.finishLoad());
+  await run.idle();
+  await run.idle();
+  assert.ok(children.every(child => child.loading === "eager"));
+});
 
 test("explicit image icons fall back before and after script startup without favicon requests", async () => {
   const fallback = "/assets/mdi/blackboard-bookmark.svg";

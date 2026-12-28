@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/junfuchang/superflare/config/validation"
 	"github.com/junfuchang/superflare/internal/logger"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
@@ -259,6 +260,7 @@ func (c *siteIconMemoryCache) Len() int {
 type siteIconSourceEntry struct {
 	iconURL  string
 	assetURL string
+	origin   bool
 }
 
 // siteIconSourceCache memoizes resolveSiteFaviconSource. The resolution only
@@ -302,10 +304,12 @@ func resolveSiteFaviconSource(bookmarkLink string) siteIconSourceEntry {
 		return cached
 	}
 	var entry siteIconSourceEntry
-	u, err := url.Parse(bookmarkLink)
-	if err == nil && u.Hostname() != "" && u.Scheme != "" {
-		entry.iconURL = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/favicon.ico"}).String()
-		entry.assetURL = siteIconProxyURL(entry.iconURL)
+	if u, err := url.Parse(bookmarkLink); err == nil {
+		if entry.iconURL = validation.SiteFaviconURL(u); entry.iconURL != "" {
+			entry.assetURL = siteIconProxyURL(entry.iconURL)
+			entry.origin = u.Scheme == "https" && u.User == nil && (u.Port() == "" || u.Port() == "443") &&
+				!strings.Contains(bookmarkLink, "{") && publicSiteIconHost(u) != ""
+		}
 	}
 	siteIconSources.Store(bookmarkLink, entry)
 	return entry
@@ -313,6 +317,10 @@ func resolveSiteFaviconSource(bookmarkLink string) siteIconSourceEntry {
 
 func GetSiteFaviconURL(bookmarkLink string) string {
 	return resolveSiteFaviconSource(bookmarkLink).iconURL
+}
+
+func AllowOriginIcon(bookmarkLink string) bool {
+	return resolveSiteFaviconSource(bookmarkLink).origin
 }
 
 func isProxyableSiteFaviconURL(iconURL string) bool {
@@ -353,19 +361,37 @@ type siteIconCacheStamp struct {
 type siteIconCacheValidation struct {
 	stamp       siteIconCacheStamp
 	contentType string
+	etag        string
 }
 
-func validatedSiteFaviconContentType(cachePath string, info os.FileInfo) string {
+func validatedSiteFavicon(cachePath string, info os.FileInfo) siteIconCacheValidation {
 	stamp, ok := siteIconStamp(info)
 	if !ok {
-		return ""
+		return siteIconCacheValidation{}
 	}
 	if value, loaded := siteIconValidated.Load(cachePath); loaded {
 		if cached, ok := value.(siteIconCacheValidation); ok && cached.stamp == stamp {
-			return cached.contentType
+			return cached
 		}
 	}
-	return ""
+	return siteIconCacheValidation{}
+}
+
+func ImageETag(data []byte) string {
+	return fmt.Sprintf(`W/"%x"`, sha256.Sum256(data))
+}
+
+// CachedSiteFaviconETag only reuses validators for unchanged, previously validated files.
+func CachedSiteFaviconETag(iconURL string) string {
+	path, err := siteFaviconCachePath(iconURL)
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return validatedSiteFavicon(path, info).etag
 }
 
 func siteIconStamp(info os.FileInfo) (siteIconCacheStamp, bool) {
@@ -410,7 +436,7 @@ func hasValidatedSiteFaviconFast(iconURL string) bool {
 		siteIconValidated.Delete(cachePath)
 		return false
 	}
-	if validatedSiteFaviconContentType(cachePath, info) != "" {
+	if validatedSiteFavicon(cachePath, info).contentType != "" {
 		return true
 	}
 
@@ -1109,6 +1135,10 @@ func siteFaviconProviderHostname(rootIconURL string) string {
 	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return ""
 	}
+	return publicSiteIconHost(u)
+}
+
+func publicSiteIconHost(u *url.URL) string {
 	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
 	if host == "" || HostLooksLocalNetwork(host) || net.ParseIP(host) != nil || isReservedSiteFaviconHost(host) {
 		return ""
@@ -1330,8 +1360,8 @@ func readCachedSiteFaviconFile(ctx context.Context, cachePath string, decodeSlot
 		_ = os.Remove(cachePath)
 		return nil, "", fmt.Errorf("cached favicon too large")
 	}
-	if contentType := validatedSiteFaviconContentType(cachePath, info); contentType != "" && int64(len(data)) == info.Size() {
-		return data, contentType, nil
+	if cached := validatedSiteFavicon(cachePath, info); cached.contentType != "" && int64(len(data)) == info.Size() {
+		return data, cached.contentType, nil
 	}
 	if !decodeSlotHeld {
 		if err := acquireSiteIconDecodeSlot(ctx); err != nil {
@@ -1345,8 +1375,8 @@ func readCachedSiteFaviconFile(ctx context.Context, cachePath string, decodeSlot
 		_ = os.Remove(cachePath)
 		return nil, "", fmt.Errorf("unexpected cached content type")
 	}
-	if stamp, ok := siteIconStamp(info); ok {
-		siteIconValidated.Store(cachePath, siteIconCacheValidation{stamp: stamp, contentType: contentType})
+	if stamp, ok := siteIconStamp(info); ok && stamp.size == int64(len(data)) {
+		siteIconValidated.Store(cachePath, siteIconCacheValidation{stamp: stamp, contentType: contentType, etag: ImageETag(data)})
 	}
 	return data, contentType, nil
 }
@@ -1375,6 +1405,7 @@ func writeCachedSiteFavicon(iconURL string, data []byte) error {
 	if err == nil {
 		// A fresh cache file makes the short-lived "known missing" memo stale.
 		siteIconMissing.Delete(cachePath)
+		siteIconValidated.Delete(cachePath)
 	}
 	return err
 }

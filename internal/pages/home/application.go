@@ -124,7 +124,7 @@ func renderApplicationDirectoryModal(b *bytes.Buffer, directory applicationDirec
 }
 
 func renderApplicationItem(b *bytes.Buffer, app model.Bookmark, options *model.Application, requestURL *fn.DynamicURL) {
-	icon := renderBookmarkIcon(app.Icon, app.URL, options.IconMode)
+	icon := renderBookmarkIcon(app, options.IconMode)
 	writeApplicationCard(b, app, icon, options, requestURL)
 }
 

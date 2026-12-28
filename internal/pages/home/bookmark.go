@@ -38,6 +38,8 @@ func visibleItems(items []model.Bookmark, filter string, requestURL *fn.DynamicU
 		if item.Private && !canViewPrivate || favoritesOnly && !item.Favorite {
 			continue
 		}
+		// Decide before expanding request-derived host placeholders.
+		item.AllowOriginIcon = !item.Private && fn.AllowOriginIcon(item.URL)
 		item.URL = fn.ParseDynamicUrlWith(item.URL, requestURL)
 		item.LocalURL = fn.ParseDynamicUrlWith(item.LocalURL, requestURL)
 		if filter == "" || matchesFilter(item, filter) {
@@ -201,7 +203,7 @@ func localeUngroupedTitle(locale string) string {
 }
 
 func renderBookmarkItem(b *bytes.Buffer, bookmark model.Bookmark, options *model.Application, requestURL *fn.DynamicURL) {
-	templateIcon := renderBookmarkIcon(bookmark.Icon, bookmark.URL, options.IconMode)
+	templateIcon := renderBookmarkIcon(bookmark, options.IconMode)
 	b.WriteString(`<li>`)
 	b.WriteString(`<a`)
 	renderBookmarkLinkAttributes(b, bookmark, options.OpenBookmarkNewTab, options, requestURL)

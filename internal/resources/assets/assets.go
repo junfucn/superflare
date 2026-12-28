@@ -143,7 +143,7 @@ func serveUploadedBackgroundVariant(c *echo.Context, variant string) error {
 		c.Response().Header().Set("Cache-Control", "no-store")
 	} else {
 		c.Response().Header().Set("Cache-Control", "public, no-cache")
-		etag := siteIconETag(data)
+		etag := fn.ImageETag(data)
 		c.Response().Header().Set("ETag", etag)
 		if siteIconETagMatches(c.Request().Header.Get("If-None-Match"), etag) {
 			return c.NoContent(http.StatusNotModified)
@@ -186,30 +186,34 @@ func serveSiteFavicon(c *echo.Context) error {
 	}
 	protectImageResponse(c)
 	c.Response().Header().Set("Cache-Control", "private, no-store")
-	sources, err := allowedSiteIconSources(c)
+	allowed, err := allowedSiteIconSources(c)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "icon configuration unavailable")
 	}
-	if _, ok := sources[iconURL]; !ok {
+	if !allowed(iconURL) {
 		return echo.NewHTTPError(http.StatusForbidden, "site favicon source is not configured or visible")
 	}
 
+	debug := define.CurrentAppRuntimeFlags().DebugMode
+	condition := c.Request().Header.Get("If-None-Match")
+	if !debug && condition != "" {
+		if etag := fn.CachedSiteFaviconETag(iconURL); siteIconETagMatches(condition, etag) {
+			return serveCachedSiteIcon(c, etag, "", nil)
+		}
+	}
 	data, contentType, err := fn.FetchPublicSiteFaviconContext(c.Request().Context(), iconURL)
 	if err == nil {
-		etag := ""
-		if define.CurrentAppRuntimeFlags().DebugMode {
+		if debug {
 			c.Response().Header().Set("Cache-Control", "no-store")
 			c.Response().Header().Del("ETag")
-		} else {
-			c.Response().Header().Set("Cache-Control", "private, no-cache")
-			etag = siteIconETag(data)
-			c.Response().Header().Set("ETag", etag)
+			c.Response().Header().Set(siteIconStateHeader, "cached")
+			return c.Blob(http.StatusOK, contentType, data)
 		}
-		c.Response().Header().Set(siteIconStateHeader, "cached")
-		if etag != "" && siteIconETagMatches(c.Request().Header.Get("If-None-Match"), etag) {
-			return c.NoContent(http.StatusNotModified)
+		etag := fn.ImageETag(data)
+		if siteIconETagMatches(condition, etag) {
+			data = nil
 		}
-		return c.Blob(http.StatusOK, contentType, data)
+		return serveCachedSiteIcon(c, etag, contentType, data)
 	}
 
 	c.Response().Header().Set("Cache-Control", "no-store")
@@ -222,9 +226,14 @@ func serveSiteFavicon(c *echo.Context) error {
 	return c.Blob(http.StatusOK, fallbackContentType, fallback)
 }
 
-func siteIconETag(data []byte) string {
-	sum := sha256.Sum256(data)
-	return fmt.Sprintf(`W/"%x"`, sum[:])
+func serveCachedSiteIcon(c *echo.Context, etag, contentType string, data []byte) error {
+	c.Response().Header().Set("Cache-Control", "private, no-cache")
+	c.Response().Header().Set("ETag", etag)
+	c.Response().Header().Set(siteIconStateHeader, "cached")
+	if data == nil {
+		return c.NoContent(http.StatusNotModified)
+	}
+	return c.Blob(http.StatusOK, contentType, data)
 }
 
 func siteIconETagMatches(headerValue string, etag string) bool {

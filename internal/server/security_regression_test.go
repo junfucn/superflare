@@ -179,6 +179,22 @@ func TestIconSourcesRespectConfigurationAndVisibility(t *testing.T) {
 	require.Equal(t, svg, rec.Body.String())
 	require.Equal(t, int32(1), hits.Load())
 	require.Equal(t, http.StatusForbidden, securityRequest(h, http.MethodGet, iconPath, "", nil).Code)
+
+	// A public reference in either file makes the same source visible, until removed.
+	public := model.Bookmarks{Items: []model.Bookmark{{Name: "Public", URL: target.URL}}}
+	require.NoError(t, data.SaveNormalBookmarks(public))
+	check := func(status int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, iconPath, nil)
+		req.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+		result := httptest.NewRecorder()
+		h.ServeHTTP(result, req)
+		require.Equal(t, status, result.Code)
+	}
+	check(http.StatusNotModified)
+	require.NoError(t, data.SaveNormalBookmarks(model.Bookmarks{}))
+	check(http.StatusForbidden)
+	require.Equal(t, int32(1), hits.Load())
 }
 
 func TestBackgroundIsConfiguredAndSandboxed(t *testing.T) {
