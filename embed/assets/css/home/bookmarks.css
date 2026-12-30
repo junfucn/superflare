@@ -35,6 +35,14 @@
   border-radius: 6px;
 }
 
+.bookmark-module:not(#container-favorites) .bookmark-list a.bookmark {
+  transition: padding-left .25s;
+}
+
+.bookmark-module:not(#container-favorites) .bookmark-list a.bookmark[href]:hover {
+  padding-left: 10px;
+}
+
 .bookmark-list a.bookmark:hover .bookmark-label {
   text-decoration: underline;
   text-underline-offset: 3px;

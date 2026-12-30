@@ -74,13 +74,11 @@ powershell -ExecutionPolicy Bypass -File .\fnapp\build-superflare-fpk.ps1 -BumpP
 构建脚本会依次执行：
 
 1. 运行 `go run build/build.go`
-2. 运行 `go test ./... -count=1`
-3. 运行 `fnapp/test-lifecycle-config-preservation.ps1`，验证安装、恢复、升级和卸载不会破坏持久化配置
-4. 将 `config/defaults/` 下的四个 YAML 模板同步到 `app/server/defaults/`，并重建打包源目录中的空 `etc/`、`var/`
-5. 交叉编译 Linux `amd64` 版本的 `superflare`
-6. 执行 `fnpack build`，成功后将 FPK 文件重命名为带版本号的文件名
+2. 将 `config/defaults/` 下的四个 YAML 模板同步到 `app/server/defaults/`，并重建打包源目录中的空 `etc/`、`var/`
+3. 交叉编译 Linux `amd64` 版本的 `superflare`，使用 `-buildvcs=false` 避免 Git 状态读取失败阻断构建
+4. 执行 `fnpack build`，成功后将 FPK 文件重命名为带版本号的文件名
 
-配置保留测试在同步默认文件和重置打包源运行目录之前执行；测试失败会立即中止构建，不会继续生成 FPK。仓库级脚本检查 `tools/test-all-scripts.ps1` 也运行同一测试，因此破坏性更新回归会同时阻断常规脚本检查和打包流程。
+构建时不运行 Go 测试或生命周期回归测试。需要测试时可单独运行 `go test ./... -count=1` 和 `tools/test-all-scripts.ps1`，后者包含配置保留测试。
 
 构建结果：
 

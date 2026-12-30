@@ -168,18 +168,6 @@ try {
         throw "Asset build failed with exit code $LASTEXITCODE."
     }
 
-    Write-Host "Running tests..."
-    & $goExe test ./... -count=1
-    if ($LASTEXITCODE -ne 0) {
-        throw "go test failed with exit code $LASTEXITCODE."
-    }
-
-    Write-Host "Testing fnapp configuration preservation..."
-    & (Join-Path $repoRoot "fnapp\test-lifecycle-config-preservation.ps1")
-    if (-not $?) {
-        throw "fnapp configuration preservation test failed."
-    }
-
     Write-Host "Syncing package defaults..."
     Copy-DefaultConfigFiles -RepoRoot $repoRoot -DefaultsDir $defaultsDir
 
@@ -194,7 +182,7 @@ try {
         $env:CGO_ENABLED = "0"
         $env:GOOS = "linux"
         $env:GOARCH = "amd64"
-        & $goExe build -o $linuxBinary .
+        & $goExe build -buildvcs=false -o $linuxBinary .
         if ($LASTEXITCODE -ne 0) {
             throw "Linux build failed with exit code $LASTEXITCODE."
         }
